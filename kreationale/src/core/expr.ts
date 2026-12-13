@@ -331,7 +331,7 @@ export function canonEquation(l: Node, r: Node): string | null {
   const pl = evalPoly(l);
   const pr = evalPoly(r);
   if (!pl || !pr) return null;
-  const side = (p: Poly) => p.c.map(canonNum).join(",");
+  const side = (p: Poly) => `${p.v ?? ""}:${p.c.map(canonNum).join(",")}`;
   const sides = [side(pl), side(pr)].sort();
   return `eq:${groupedProducts(l) + groupedProducts(r)}:${variableLeaves(l) + variableLeaves(r)}:${sides.join("|")}`;
 }
