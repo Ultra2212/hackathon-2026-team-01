@@ -13,7 +13,7 @@ const ri=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
 
 /* ---------- state ---------- */
 const KEY='mathplay-v3';
-const fresh=()=>({name:'',placed:false,grade:'',unlocked:0,xp:0,coins:100,done:{},best:{},boss:{},facts:{},streak:0,last:'',scores:[],owned:['none','ocean','rainbow'],hat:'none',skin:'ocean',pal:'rainbow',style:'auto',uname:'',wk:null,wpts:0,lw:null,lwpts:0,prized:{},dex:{},chests:{},gp:{lvl:1,xp:0},pets:[],pet:-1,quests:{},guard:{},bag:{},caught:[],daily:null,moves:[],tradeHr:-1,cdex:{},bookPaid:{}});
+const fresh=()=>({name:'',placed:false,grade:'',unlocked:0,xp:0,coins:100,done:{},best:{},boss:{},facts:{},streak:0,last:'',scores:[],owned:['none','ocean','rainbow'],hat:'none',skin:'ocean',pal:'rainbow',style:'auto',uname:'',wk:null,wpts:0,lw:null,lwpts:0,prized:{},dex:{},chests:{},gp:{lvl:1,xp:0},pets:[],pet:-1,quests:{},guard:{},bag:{},caught:[],daily:null,moves:[],tradeHr:-1,cdex:{},bookPaid:{},arcade:{}});
 let S=fresh();
 try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s)S=Object.assign(fresh(),s)}catch(e){}
 S.style='auto';
@@ -1786,13 +1786,14 @@ let out=new Set(),found=new Set(),chosen=2;
 const isP=n=>{if(n<2)return false;for(let i=2;i*i<=n;i++)if(n%i===0)return false;return true};
 function drawSieve(){let h='';for(let i=1;i<=100;i++){const c=i===1||out.has(i)?'out':found.has(i)?'pr':i===chosen?'hint':'';h+=`<button data-n="${i}" class="${c}">${i}</button>`}$('sv').innerHTML=h;$('pick').textContent=chosen;$('pc').textContent=found.size}
 $('sv').onclick=e=>{const b=e.target.closest('button');if(!b)return;const n=+b.dataset.n;if(n===1){$('pmsg').textContent='1 is not prime, because a prime needs exactly two divisors.';return}if(out.has(n)){$('pmsg').textContent=`${n} is crossed out. It has a smaller divisor.`;return}chosen=n;$('pmsg').textContent=`Ready to cross out multiples of ${n}.`;drawSieve()};
-$('cross').onclick=()=>{if(found.size===25)return;if(!isP(chosen)){$('pmsg').textContent=`${chosen} isn't prime. Pick a number that hasn't been crossed out.`;return}
-  if(found.has(chosen)){$('pmsg').textContent=`You already crossed out the multiples of ${chosen}. Pick a number that is still blue.`;return}
+$('cross').onclick=()=>{if(found.size===25)return;if(!isP(chosen)){$('pmsg').textContent=`${chosen} isn't prime, because it has a divisor other than 1 and itself. The smallest number that isn't blue or crossed out is always prime.`;return}
+  if(found.has(chosen)){$('pmsg').textContent=`You already crossed out the multiples of ${chosen}. Pick a number that isn't blue or crossed out.`;return}
   found.add(chosen);let k=0;for(let m=chosen*2;m<=100;m+=chosen)if(!out.has(m)){out.add(m);k++}
   /* The smallest number that is neither crossed out nor already found is always prime. */
   let nx=0;for(let i=2;i<=100;i++)if(!out.has(i)&&!found.has(i)){nx=i;break}
-  if(!nx){drawSieve();$('pmsg').textContent=`Crossed out ${k} number${k===1?'':'s'}. Nothing is left to cross out. You found all 25!`;if(found.size===25)gain(80,'finding every prime');return}
-  chosen=nx;drawSieve();$('pmsg').textContent=chosen*chosen>100?`Crossed out ${k} number${k===1?'':'s'}. ${nx} × ${nx} is bigger than 100, so ${nx} has nothing new to cross out. Click each remaining number to mark it prime.`:`Crossed out ${k} number${k===1?'':'s'}. The next survivor is ${nx}, so it must be prime.`};
+  const pre=k?`Crossed out ${k} number${k===1?'':'s'}. `:'Nothing new to cross out. ';
+  if(!nx){drawSieve();const first=!S.arcade.primes;$('pmsg').textContent=`${pre}You found all 25 primes!${first?'':' Replays do not earn more XP.'}`;if(first&&found.size===25){S.arcade.primes=1;gain(80,'finding every prime')}return}
+  chosen=nx;drawSieve();$('pmsg').textContent=nx*nx>100?`${pre}${nx} × ${nx} is bigger than 100, so every number left is prime. Keep pressing the button to mark each one (${25-found.size} to go).`:`${pre}The next survivor is ${nx}, so it must be prime.`};
 $('reset').onclick=()=>{out=new Set();found=new Set();chosen=2;drawSieve();$('pmsg').textContent='Start with 2. Every even number after it can’t be prime.'};
 [2,3].forEach(p=>{found.add(p);for(let m=p*2;m<=100;m+=p)out.add(m)});chosen=5;drawSieve();$('pmsg').textContent='2 and 3 are done. 5 survived, so it must be prime. Cross out its multiples next.';
 
