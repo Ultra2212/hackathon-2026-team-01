@@ -88,7 +88,17 @@ function krefluxDrafter(apiKey: string, effort: Effort, meta: { effort: string |
   };
 }
 
+let activeRequests = 0;
+const MAX_ACTIVE_REQUESTS = 2;
+
 export default async function handler(req: Request): Promise<Response> {
+  if (req.method !== "POST") return handleRequest(req);
+  if (activeRequests >= MAX_ACTIVE_REQUESTS) return json({ error: "busy" }, 429);
+  activeRequests++;
+  try { return await handleRequest(req); } finally { activeRequests--; }
+}
+
+async function handleRequest(req: Request): Promise<Response> {
   const apiKey = process.env.KREFLUX_API_KEY;
   if (req.method === "GET") return json({ cloud: Boolean(apiKey) });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
