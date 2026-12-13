@@ -3,7 +3,7 @@ import useSWR from "swr";
 import { DeviceTutor, useDeviceTutor } from "./DeviceTutor";
 import { Icon } from "./Icon";
 import { hostedAvailable, hostedTurn } from "../model/hosted";
-import { BANK, problemFromText } from "../core/problems";
+import { BANK, equationNotice, problemFromText } from "../core/problems";
 import { routeProblem } from "../core/router";
 import { openSession, takeTurn, type TurnResult } from "../core/tutor";
 import { RUNG_INFO, RUNGS, type Problem } from "../core/types";
@@ -80,7 +80,7 @@ export function Workbench({ stressRequest, level, setLevel }: Props) {
     const input = custom.trim();
     const problem = problemFromText(input);
     if (problem) reset(problem, { text: input });
-    else setProblemError("Try a supported expression, such as 3x + 7 = 22, 1/3 + 1/4, or 15% of 80.");
+    else setProblemError(equationNotice(input) ?? "Try a supported expression, such as 3x + 7 = 22, 1/3 + 1/4, or 15% of 80.");
   }
 
   async function submitTurn(action: "message" | "hint" | "card" = "message") {

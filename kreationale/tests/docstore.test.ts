@@ -130,17 +130,27 @@ describe("playground document store", () => {
     if (copy) copy.pts = 999;
     expect((await ref.get()).data()).toEqual({ pts: 10 });
   });
-});
 
- it("keeps live snapshots within the requested limit", async () => {
-  const { backend } = memoryBackend({ players: { u1: { pts: 10 } } });
-  const store = createDocStore(backend);
-  const seen: QuerySnapshot[] = [];
-  const stop = store.collection("players").limit(1).onSnapshot(s => seen.push(s));
-  await settle();
-  await store.collection("players").doc("u2").set({ pts: 20 });
-  expect(seen.map(s => s.docs.length)).toEqual([1, 1]);
-  await store.collection("players").doc("u1").delete();
-  expect(view(seen[seen.length - 1]!)).toEqual({ u2: { pts: 20 } });
-  stop();
+  it("keeps live snapshots within the requested limit", async () => {
+    const { backend } = memoryBackend({ players: { u1: { pts: 10 } } });
+    const store = createDocStore(backend);
+    const seen: QuerySnapshot[] = [];
+    const stop = store.collection("players").limit(1).onSnapshot(s => seen.push(s));
+    await settle();
+    await store.collection("players").doc("u2").set({ pts: 20 });
+    expect(seen.map(s => s.docs.length)).toEqual([1, 1]);
+    await store.collection("players").doc("u1").delete();
+    expect(view(seen[seen.length - 1]!)).toEqual({ u2: { pts: 20 } });
+    stop();
+  });
+  it("refills a limited snapshot from rows present before subscription", async () => {
+    const { backend } = memoryBackend({ players: { a: {}, b: { pts: 3 } } });
+    const store = createDocStore(backend);
+    const seen: QuerySnapshot[] = [];
+    const stop = store.collection("players").limit(1).onSnapshot(s => seen.push(s));
+    await settle();
+    await store.collection("players").doc("a").delete();
+    expect(seen.map(view)).toEqual([{ a: {} }, { b: { pts: 3 } }]);
+    stop();
+  });
 });

@@ -269,7 +269,8 @@ export function countOps(n: Node): number {
 }
 
 /** Real roots of l = r for polynomials of degree two or less. */
-export function solve(l: Poly, r: Poly): number[] {
+export function solve(l: Poly, r: Poly): number[] | "all" {
+  if (l.v && r.v && l.v !== r.v) return [];
   const [c0, c1, c2] = [l.c[0] - r.c[0], l.c[1] - r.c[1], l.c[2] - r.c[2]];
   if (Math.abs(c2) > 1e-12) {
     const disc = c1 * c1 - 4 * c2 * c0;
@@ -280,7 +281,7 @@ export function solve(l: Poly, r: Poly): number[] {
     return Math.abs(a - b) < 1e-9 ? [a] : [a, b];
   }
   if (Math.abs(c1) > 1e-12) return [-c0 / c1];
-  return [];
+  return Math.abs(c0) <= 1e-12 ? "all" : [];
 }
 
 export function canonNum(v: number): string {

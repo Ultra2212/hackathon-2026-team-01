@@ -22,6 +22,7 @@ export interface ValueCandidate {
 export interface EquationCandidate {
   form: string | null;
   roots: number[];
+  identity: boolean;
   /** True when one side is the bare variable and the other a constant. */
   direct: boolean;
   /** Roots implied by factors such as (x - 2). */
@@ -130,9 +131,11 @@ export function extract(raw: string, variable: string | null): Extraction {
       linearFactorRoots(l.node, factorRoots);
       linearFactorRoots(r.node, factorRoots);
       const bare = (n: Node) => n.k === "var";
+      const solutions = solve(pl, pr);
       out.equations.push({
         form: canonEquation(l.node, r.node),
-        roots: solve(pl, pr),
+        roots: solutions === "all" ? [] : solutions,
+        identity: solutions === "all",
         direct: (bare(l.node) && !hasVariable(r.node)) || (bare(r.node) && !hasVariable(l.node)),
         factorRoots,
       });

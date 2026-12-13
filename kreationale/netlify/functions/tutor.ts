@@ -114,7 +114,11 @@ async function handleRequest(req: Request): Promise<Response> {
       const {done, value} = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > 147456) { await reader.cancel(); return json({ error: "request_too_large" }, 413); }
+      if (size > 144 * 1024) {
+        // A stalled sender must not hold a slot while cancellation completes.
+        void reader.cancel().catch(() => {});
+        return json({ error: "request_too_large" }, 413);
+      }
       raw += decoder.decode(value, {stream: true});
     }
     body = JSON.parse(raw + decoder.decode());

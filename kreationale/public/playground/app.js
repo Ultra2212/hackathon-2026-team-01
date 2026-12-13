@@ -21,7 +21,7 @@ const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const RANKS=[[0,'Number Newbie'],[200,'Counting Cub'],[500,'Times Table Tamer'],[900,'Fraction Fan'],[1400,'Equation Explorer'],[2000,'Algebra Ace'],[2800,'Trig Tracker'],[3800,'Calculus Captain']];
 const rankI=x=>RANKS.reduce((a,r,i)=>x>=r[0]?i:a,0);
 function toast(t,up){const d=document.createElement('div');d.textContent=t;if(up)d.className='up';$('toast').appendChild(d);setTimeout(()=>d.remove(),up?4200:2600)}
-function gain(xp,why){if(xp<=0)return;const r0=rankI(S.xp),c=Math.round(xp/2);S.xp+=xp;S.coins+=c;rollWeek();S.wpts+=xp;save();queuePush();toast(`+${xp} XP and +${c} coins for ${why}`);const r1=rankI(S.xp);if(r1>r0)toast(`Rank up! You are now a ${RANKS[r1][1]}`,true);top()}
+function gain(xp,why){if(xp<=0)return;const r0=rankI(S.xp),c=Math.round(xp/2);S.xp+=xp;S.coins+=c;rollWeek();S.wpts+=xp;save();toast(`+${xp} XP and +${c} coins for ${why}`);const r1=rankI(S.xp);if(r1>r0)toast(`Rank up! You are now a ${RANKS[r1][1]}`,true);top()}
 const streakNow=()=>(S.last===today()||S.last===yday())?S.streak:0;
 
 /* ---------- progress model ---------- */
@@ -179,7 +179,7 @@ function vProfile(){applyStyle();
   <div><h3>Placement quiz</h3><p class="mut">Retake it to find a better starting world. Your XP and coins stay.</p><button class="btn ghost" data-go="placement">Retake placement quiz</button></div>
   <div><h3>Start fresh</h3><p class="mut">Clears XP, coins, levels, streak, high scores, chart and shop items saved in this browser.</p><div class="row"><button class="btn ghost" id="rs1">Reset all progress</button><button class="btn" id="rs2" hidden style="background:var(--bad);color:#fff">Yes, reset everything</button></div></div>
   <p class="note">Progress is saved in this browser only.</p></div>`;
-  $('unf2').onsubmit=e=>{e.preventDefault();const n=$('nm').value.trim();if(n===S.uname)return;const er=nameErr(n);$('unmsg2').textContent=er||'Saved!';if(er)return;S.uname=n;save();top();pushScore()};
+  $('unf2').onsubmit=e=>{e.preventDefault();const n=$('nm').value.trim();if(n===S.uname)return;const er=nameErr(n);$('unmsg2').textContent=er||'Saved!';if(er)return;S.uname=n;save();top();};
   $('smus').onchange=e=>{sndPref().music=e.target.checked;save();sndVol();if(e.target.checked){SND.started=true;musicForView()}else musicStop();top()};
   $('ssfx').onchange=e=>{sndPref().sfx=e.target.checked;save();sndVol();top()};
   $('svol').oninput=e=>{sndPref().vol=+e.target.value;save();sndVol()};
@@ -446,33 +446,58 @@ const clean=r=>({id:r.id,name:String(r.name||'').slice(0,16),week:+r.week||0,pts
 function board(w){return LB.rows.map(r=>({...r,score:r.week===w?r.pts:r.lw===w?r.lwpts:0})).filter(r=>r.score>0&&r.name).sort((a,b)=>b.score-a.score||a.t-b.t)}
 function checkPrize(){const lw=weekNo()-1;if(!LB.live||!LB.uid||S.prized[lw]!=null)return;const b=board(lw),k=b.findIndex(r=>r.id===LB.uid);S.prized[lw]=k>=0&&k<3?k+1:0;
   if(k>=0&&k<3){const P0=PRIZES[k];if(!S.owned.includes(P0.id))S.owned.push(P0.id);toast(`You came ${P0.p} on last week's leaderboard! You won the ${P0.n}. Equip it in the shop.`,true)}save()}
-let pushT=null,pushing=false,pushAgain=false;
-function queuePush(){clearTimeout(pushT);pushT=setTimeout(pushScore,1500)}
-async function pushScore(){if(!LB.db||!LB.uid||!S.uname||LB.ro)return;if(pushing){pushAgain=true;return}pushing=true;rollWeek();
-  try{await LB.db.collection('players').doc(LB.uid).set({name:S.uname,week:S.wk,pts:S.wpts,lw:S.lw==null?0:S.lw,lwpts:S.lwpts||0,hat:S.hat,t:Date.now()})}catch(e){if(e&&e.code==='invalid_argument'){LB.ro=true;refreshLB()}}
-  pushing=false;if(pushAgain){pushAgain=false;pushScore()}}
 function refreshLB(){if(location.hash==='#leaderboard')vRanks()}
-(async()=>{try{if(!window.claude||!window.claude.use){LB.state='off';return refreshLB()}
-  const [db,user]=await Promise.all([window.claude.use('db'),window.claude.use('user')]);LB.uid=user?await user.id():null;if(!db||!LB.uid){LB.state='off';return refreshLB()}LB.db=db;
-  try{if(user.can&&await user.can('data.write')===false)LB.ro=true}catch(e){}
-  const t=setTimeout(()=>{if(LB.state==='loading'){LB.state='slow';refreshLB()}},10000);
-  db.collection('players').limit(1000).onSnapshot(s=>{clearTimeout(t);LB.rows=s.docs.filter(d=>d.exists).map(d=>clean({id:d.id,...d.data()}));LB.state='ok';if(!s.metadata.fromCache)LB.live=true;checkPrize();refreshLB()},()=>{clearTimeout(t);LB.state='err';refreshLB()});
-  rollWeek();if(S.uname)pushScore()}catch(e){LB.state='off';refreshLB()}})();
+async function market(args={}){
+  if(LB.pending)return;
+  LB.pending=true;
+  try{
+    const {data,error}=await LB.client.rpc('playground_market',args);
+    if(error||!data)throw error;
+    LB.uid=data.uid;LB.account=data;LB.rows=data.players.map(clean);
+    LB.live=true;LB.state='ok';checkPrize();
+    return data
+  }catch{
+    LB.state='err';
+    toast('Could not confirm the update. Refresh to check your account.')
+  }finally{LB.pending=false;refreshLB()}
+}
+(async()=>{
+  LB.client=window.playgroundSupabase;
+  if(!LB.client&&window.claude?.use){
+    try{
+      const [db,user]=await Promise.all([window.claude.use('db'),window.claude.use('user')]);
+      if(db&&user){LB.uid=await user.id();LB.db=db;LB.ro=user.can&&await user.can('data.write')===false;
+        if(db.rpc)LB.client=db}
+    }catch{LB.ro=true}
+  }
+  if(LB.client)await market();
+  else{LB.state='off';refreshLB()}
+})();
 function left(ms){const h=Math.max(0,Math.floor(ms/36e5)),d=Math.floor(h/24);return d?`${d} day${d>1?'s':''} ${h%24} hr`:`${h} hr ${Math.floor(ms/6e4)%60} min`}
 function vRanks(){applyStyle();rollWeek();const w=weekNo(),b=board(w),me=b.findIndex(r=>r.id===LB.uid),lb=board(w-1).slice(0,3),reset=new Date(weekEnd(w));
   const mini=h=>dolphin(h).replace('<svg','<svg class="mini"');
-  const st={loading:'Loading the leaderboard…',slow:'Can\'t reach the leaderboard right now. Your points are still counted here.',err:'The leaderboard stopped updating. Reload the page to try again.',off:'Sign in to Claude to see everyone\'s scores and join the leaderboard. Your weekly points still count here.'}[LB.state];
+  const st={loading:'Loading the leaderboard…',slow:'Can\'t reach the leaderboard right now. Your points are still counted here.',err:'The leaderboard stopped updating. Reload the page to try again.',off:'Online rankings require a signed-in market account. Your weekly solo XP stays here.'}[LB.state];
   const rows=b.slice(0,10).map((r,i)=>`<li class="${r.id===LB.uid?'me':''}"><span class="rk r${i+1}">${i+1}</span>${mini(r.hat)}<b>${esc(r.name)}${r.id===LB.uid?' (you)':''}</b><span class="pts">${r.score.toLocaleString('en-US')} pts</span></li>`).join('');
-  $('v-leaderboard').innerHTML=`<h1>Leaderboard</h1><p class="mut" style="max-width:66ch">Every XP you earn this week is a point. The board resets every week, on ${reset.toLocaleString(undefined,{weekday:'long',hour:'numeric',minute:'2-digit'})} your time. The top 3 win an exclusive accessory for their dolphin that you can't buy in the shop.</p>
+  $('v-leaderboard').innerHTML=`<h1>Leaderboard</h1><p class="mut" style="max-width:66ch">Each correct ranked answer earns 10 points, 5 market coins and a gem. Wait 10 seconds between answers. Solo XP stays local. The board resets every week, on ${reset.toLocaleString(undefined,{weekday:'long',hour:'numeric',minute:'2-digit'})} your time. The top 3 win an exclusive accessory for their dolphin that you can't buy in the shop.</p>
   <div class="two lbw"><div class="card"><div class="row" style="justify-content:space-between"><h2>This week</h2><span class="pill">Resets in ${left(weekEnd(w)-Date.now())}</span></div>
    ${st&&LB.state!=='ok'?`<p class="mut">${st}</p>`:''}${LB.ro?'<p class="mut">You can see the board but can\'t join it. Ask the person who shared this page to give you Contributor access.</p>':''}
-   ${LB.state==='ok'?(rows?`<ol class="lb">${rows}</ol>`:'<p class="mut" style="margin-top:12px">No scores yet this week. Earn some XP to take first place!</p>'):''}
+   ${LB.state==='ok'?(rows?`<ol class="lb">${rows}</ol>`:'<p class="mut" style="margin-top:12px">No scores yet this week. Answer a ranked question to take first place!</p>'):''}
    ${me>=10?`<ol class="lb" start="${me+1}"><li class="me"><span class="rk">${me+1}</span>${mini(S.hat)}<b>${esc(S.uname)} (you)</b><span class="pts">${b[me].score} pts</span></li></ol>`:''}</div>
-  <div style="display:grid;gap:20px;align-content:start"><div class="card"><h3>You</h3>${S.uname?`<p style="margin:8px 0"><span class="bignum">${(S.wpts||0).toLocaleString('en-US')}</span> <small>points this week${me>=0?' · rank #'+(me+1):''}</small></p><p class="mut">Playing as <b>${esc(S.uname)}</b>. <button class="link" data-go="profile">Change username</button></p>`:
+  <div style="display:grid;gap:20px;align-content:start"><div class="card"><h3>You</h3>${S.uname?`<p style="margin:8px 0"><span class="bignum">${(LB.client?(b[me]?.score||0):(S.wpts||0)).toLocaleString('en-US')}</span> <small>points this week${me>=0?' · rank #'+(me+1):''}</small></p><p class="mut">Playing as <b>${esc(S.uname)}</b>. <button class="link" data-go="profile">Change username</button></p>`:
     `<p class="mut">Pick a username to join. Don't use your real name.</p><form class="typed" id="unf" style="justify-content:flex-start"><input id="unin" maxlength="16" placeholder="e.g. MathShark42" autocomplete="off" aria-label="Username" style="font-size:18px"><button class="btn">Join</button></form><p class="msg" id="unmsg" style="text-align:left"></p>`}</div>
+   ${LB.client?`<div class="card"><button class="link" id="rankRefresh">Refresh rankings</button>
+   ${LB.account&&S.uname?`<form class="typed" id="rankAnswer"><label>${LB.account.a} × ${LB.account.b}
+   <input type="number" required min="4" max="144"></label><button class="btn">Check</button></form>`:''}</div>`:''}
    <div class="card"><h3>Weekly prizes</h3><div class="prz">${PRIZES.map(x=>`<div>${dolphin(x.id).replace('<svg','<svg class="pv"')}<b>${x.n}</b><small>${x.p}${S.owned.includes(x.id)?' · you own it':''}</small></div>`).join('')}</div></div>
    <div class="card"><h3>Last week's champions</h3>${lb.length?`<ol class="lb">${lb.map((r,i)=>`<li><span class="rk r${i+1}">${i+1}</span>${mini(PRIZES[i].id)}<b>${esc(r.name)}</b><span class="pts">${r.score} pts</span></li>`).join('')}</ol>`:'<p class="mut">No champions yet. This could be you!</p>'}</div></div></div>`;
-  const f=$('unf');if(f)f.onsubmit=e=>{e.preventDefault();const n=$('unin').value.trim(),er=nameErr(n);if(er){$('unmsg').textContent=er;return}S.uname=n;save();top();pushScore();toast(`Welcome to the leaderboard, ${n}!`);vRanks()};
+  if($('rankRefresh'))$('rankRefresh').onclick=()=>market();
+  if($('rankAnswer'))$('rankAnswer').onsubmit=e=>{
+    e.preventDefault();
+    const answer=+e.target.querySelector('input').value;
+    if(answer!==LB.account.a*LB.account.b)return toast('Try again.');
+    market({action:'score',question:LB.account.challenge,answer,player:S.uname})
+  };
+  const f=$('unf');if(f)f.onsubmit=e=>{e.preventDefault();const n=$('unin').value.trim(),er=nameErr(n);if(er){$('unmsg').textContent=er;return}S.uname=n;save();top();toast(`Welcome to the leaderboard, ${n}!`);vRanks()};
 }
 
 /* ---------- Ocean Quest game ---------- */
@@ -1016,12 +1041,10 @@ function bInit(){if(BL)return;if(S.blV!==2){S.blV=2;S.bl=null;S.blEdits=null}con
   BL.p={x:sv.x??BSPX,y:sv.y??BSPY,z:sv.z??top(Math.floor(BSPX),Math.floor(BSPY)),vz:0,f:1};BL.top=top;BL.fp=S.blView!=='iso';BL.myL=bLookOf('#3d8bea',S.uname||'me');bArmLook();BL.yaw=sv.yaw??-Math.PI/2;BL.pitch=sv.pitch??.08;
   if(S.blEdits&&!LB.db)Object.entries(S.blEdits).forEach(([k,b])=>{const[x,y,z]=k.split('_').map(Number);BL.W[bIdx(x,y,z)]=b;BL.edits[k]=b});
   bVillInit();bBotsInit();bAhInit();bNet()}
-function bNet(){const db=LB.db,uid=LB.uid;if(!db||!uid||BL.net)return;BL.net=true;BL.uid=uid;BL.col=BCOL[Math.floor(hsh(uid.length,uid.charCodeAt(uid.length-1),3)*BCOL.length)];BL.myL=bLookOf(BL.col,S.uname||uid);bArmLook();BL.tJoin=Date.now();BL.hitSeen={};BL.paid={};
+function bNet(){const db=LB.db,uid=LB.uid;if(!db||!uid||BL.net)return;BL.net=true;BL.uid=uid;BL.col=BCOL[Math.floor(hsh(uid.length,uid.charCodeAt(uid.length-1),3)*BCOL.length)];BL.myL=bLookOf(BL.col,S.uname||uid);bArmLook();BL.tJoin=Date.now();BL.hitSeen={};
   try{db.collection('blocks').onSnapshot(s=>{s.docs.forEach(d=>{if(!d.exists)return;if(!d.id.startsWith('v2_'))return;const v=d.data(),k=d.id.slice(3),[x,y,z]=k.split('_').map(Number);if(![x,y,z].every(Number.isInteger)||typeof v.b!=='number'||!BT[v.b]&&v.b!==0)return;if(x<0||y<0||z<1||x>=BW||y>=BD||z>=BH)return;BL.W[bIdx(x,y,z)]=v.b;BL.edits[k]=v.b});BL.dirty=true},()=>{});
     db.collection('pos').onSnapshot(s=>{const now=Date.now();s.docs.forEach(d=>{if(!d.exists||d.id===uid)return;const v=d.data();if(typeof v.x!=='number')return;const o=BL.others[d.id]||(BL.others[d.id]={rx:v.x,ry:v.y,rz:v.z});Object.assign(o,{x:v.x,y:v.y,z:v.z,f:v.f,yw:typeof v.yw==='number'?v.yw:null,n:String(v.n||'Player').slice(0,16),c:BCOL.includes(v.c)?v.c:'#3d8bea',t:v.t||0});const ar=String(v.ar||'0000').slice(0,4).split('').map(c=>'igc'.includes(c)?c:0);if(!o.L||o.L.c!==o.c||o.L.ar.join()!==ar.join())o.L={...bLookOf(o.c,o.n),ar}})},()=>{});
     db.collection('hits').onSnapshot(s=>{s.docs.forEach(d=>{if(!d.exists||d.id===uid)return;const v=d.data();if(v.to!==uid||typeof v.t!=='number')return;if(v.t<=(BL.hitSeen[d.id]||BL.tJoin)||Date.now()-v.t>8000)return;BL.hitSeen[d.id]=v.t;const dm=Math.max(1,Math.min(8,+v.dmg||1));bHurt(dm,'player',String(v.n||'A player').slice(0,16));if(Number.isFinite(+v.kx)&&Number.isFinite(+v.ky))bKnock(Math.max(-1,Math.min(1,+v.kx)),Math.max(-1,Math.min(1,+v.ky)))})},()=>{});
-    db.collection('ah').onSnapshot(s=>{const keep={};Object.values(BL.ah||{}).forEach(l=>{if(l.bot)keep[l.lid]=l});s.docs.forEach(d=>{if(!d.exists)return;const v=d.data();if(typeof v.s!=='string'||!bValidId(v.id))return;const n=Math.floor(+v.n),pr=Math.floor(+v.p);if(!(n>=1&&n<=64&&pr>=1&&pr<=99999))return;const I=bInfo(v.id);keep[d.id]={lid:d.id,s:v.s,sn:String(v.sn||'Player').slice(0,16),id:bN(v.id),n,p:pr,d:I.dur?Math.max(1,Math.min(I.dur,+v.d||I.dur)):null,en:bEnOk(v.en)||null,t:+v.t||0}});BL.ah=keep},()=>{});
-    db.collection('pay').onSnapshot(s=>{s.docs.forEach(d=>{if(!d.exists)return;const v=d.data();if(v.to!==uid||BL.paid[d.id])return;BL.paid[d.id]=1;const a=Math.max(0,Math.min(99999,Math.floor(+v.amt||0)));S.coins+=a;save();top();sfx('coin');toast(`${String(v.bn||'Someone').slice(0,16)} bought your ${bValidId(v.id)?blName(v.id):'item'} for ${a} coins!`,true);db.collection('pay').doc(d.id).delete().catch(()=>{})})},()=>{});
     db.collection('chat').onSnapshot(s=>{const all=[];s.docs.forEach(d=>{if(!d.exists)return;const v=d.data();(Array.isArray(v.m)?v.m:[]).forEach(m=>{if(m&&typeof m.x==='string')all.push({n:String(v.n||'Player').slice(0,16),x:m.x.slice(0,140),t:+m.t||0,me:d.id===uid})})});all.sort((a,b)=>a.t-b.t);BL.chat=all.slice(-40);bChatDraw()},()=>{})}catch(e){}}
 async function bEdit(x,y,z,b){BL.W[bIdx(x,y,z)]=b;const k=`${x}_${y}_${z}`;BL.edits[k]=b;BL.dirty=true;if(BL.net&&!LB.ro){try{await LB.db.collection('blocks').doc('v2_'+k).set({b,t:Date.now()})}catch(e){if(!BL.warned){BL.warned=true;toast('You can build, but only you will see it. Ask the owner for Contributor access to build in the shared world.')}}}else if(!BL.net)bSave()}
 function bPush(){if(!BL.net||LB.ro)return;const p=BL.p,now=Date.now(),yw=+(BL.fp?BL.yaw:(BL.myYaw||0)).toFixed(1),sig=[p.x.toFixed(1),p.y.toFixed(1),p.z.toFixed(1),yw].join();if(sig===BL.lastSent&&now-BL.lastPos<10000)return;if(now-BL.lastPos<600)return;BL.lastPos=now;BL.lastSent=sig;
@@ -1313,8 +1336,41 @@ function bShop(tab){tab=tab||'sell';const groups={};BL.sl.forEach((s,i)=>{if(!s)
 /* ===== auction house (/ah) ===== */
 const BAHBOT=[['PixelPanda 🤖','gem',2,70],['NovaBuilds 🤖','helm_i',1,45],['Mathlete42 🤖','iron',6,52],['CraftyKai 🤖',19,2,16],['PixelPanda 🤖','pick3',1,38],['NovaBuilds 🤖',23,32,40],['Mathlete42 🤖','bread',5,32],['CraftyKai 🤖','sword4',1,140]];
 function bAhInit(){BL.ah={};BAHBOT.forEach(([sn,id,n,p],i)=>{const I=bInfo(id);BL.ah['bot'+i]={lid:'bot'+i,s:'bot',sn,id:bN(id),n,p,d:I.dur||null,t:Date.now()-i*6e4,bot:1}});(S.blAh||[]).forEach(l=>{if(l&&bValidId(l.id))BL.ah[l.lid]={...l,s:'me'}})}
-const bMine=l=>l.s===(BL.net?BL.uid:'me');
-function bAH(tab){tab=tab||'browse';const L=Object.values(BL.ah||{}).sort((a,b)=>b.t-a.t),mine=L.filter(bMine),canNet=!BL.net||!LB.ro;
+async function onlineMarket(args={}){
+  if(LB.pending||LB.ro)return toast('Trading unavailable.');
+  const panel=bPanel('<p>Checking auction house…</p>');
+  const data=await market(args);
+  if(panel.hidden||panel!==$('bPanel')||!panel.textContent.includes('Checking auction house'))return;
+  if(!data)return bPanel('<p>Reopen the auction house to refresh your balance and listings.</p>');
+  const rows=data.listings.map(l=>{
+    const mine=l.seller===data.uid;
+    return `<div class="srow"><span>${esc(blName(l.item))} ×${l.qty}</span><b>${l.price} coins</b>
+      <button class="bbtn" data-action="${mine?'cancel':'buy'}" data-lid="${esc(l.lid)}"
+      ${!mine&&data.coins<l.price?'disabled':''}>${mine?'Take back':'Buy'}</button></div>`
+  });
+  const stock=Object.entries(data.stock).filter(([,n])=>n>0).map(([id,n])=>
+    `<option value="${esc(id)}">${esc(blName(id))} ×${n}</option>`);
+  const p=bPanel(`<h3>Auction house · ${data.coins} market coins</h3>
+    <p>Market stock stays separate from solo items. Earn coins and gems on the leaderboard.</p>
+    ${stock.length?`<form class="ahf"><select name="product">${stock.join('')}</select>
+      <label>Amount <input name="amount" type="number" min="1" max="64" required value="1"></label>
+      <label>Price <input name="cost" type="number" min="1" max="99999" required></label>
+      <button class="bbtn">List</button></form>`:'No stock left.'}
+    <button class="bbtn" id="marketRefresh">Refresh</button>${rows.join('')||'<p>No listings yet.</p>'}`);
+  $('marketRefresh').onclick=()=>onlineMarket();
+  p.querySelectorAll('[data-lid]').forEach(b=>b.onclick=()=>onlineMarket({action:b.dataset.action,listing:b.dataset.lid}));
+  p.querySelector('form')?.addEventListener('submit',e=>{
+    e.preventDefault();
+    const {product,amount,cost}=e.target.elements;
+    onlineMarket({action:'list',product:product.value,amount:+amount.value,cost:+cost.value,expected:data.version})
+  })
+}
+function fitsListing(l){
+  const max=bMaxStack(l.id);
+  return BL.sl.reduce((space,s)=>space+(!s?max:s.id===l.id?max-s.n:0),0)>=l.n
+}
+const bMine=l=>l.s==='me';
+function bAH(tab){if(LB.client)return onlineMarket();if(BL.net)return toast('Online trading requires a configured market.');tab=tab||'browse';const L=Object.values(BL.ah||{}).sort((a,b)=>b.t-a.t),mine=L.filter(bMine),canNet=!BL.net||!LB.ro;
   const row=(l,btn)=>{const I=bInfo(l.id);return`<div class="srow"><img src="${bIcon(l.id)}" alt=""><span>${esc(blName(l.id))} ×${l.n}${l.d!=null&&I.dur?` · ${Math.round(l.d/I.dur*100)}% durability`:''}<small>by ${esc(l.sn)}</small></span><b class="price">🪙 ${l.p}</b>${btn}</div>`};
   let body='';
   if(tab==='browse')body=`<div class="srows">${L.filter(l=>!bMine(l)).map(l=>row(l,`<button class="bbtn" data-ahbuy="${esc(l.lid)}" ${S.coins<l.p||!canNet?'disabled':''}>Buy</button>`)).join('')||'<p class="mut">No listings right now. Be the first to sell something!</p>'}</div>`;
@@ -1328,13 +1384,16 @@ function bAH(tab){tab=tab||'browse';const L=Object.values(BL.ah||{}).sort((a,b)=
   p.querySelectorAll('[data-ahbuy]').forEach(b=>b.onclick=()=>bAhBuy(b.dataset.ahbuy));p.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=()=>bAhCancel(b.dataset.cancel))}
 async function bAhList(i,n,pr){const s=BL.sl[i];if(!s||!(n>=1&&n<=s.n)||!(pr>=1&&pr<=99999))return toast('Check the amount and price.');if(Object.values(BL.ah).filter(bMine).length>=5)return toast('You can only have 5 listings at once.');
   const l={s:BL.net?BL.uid:'me',sn:S.uname||'Player',id:s.id,n,p:pr,d:s.d??null,en:s.en||null,t:Date.now()};
-  if(BL.net){if(LB.ro)return toast('Selling needs Contributor access.');const lid=BL.uid.slice(0,24)+'_'+Date.now();try{await LB.db.collection('ah').doc(lid).set(l)}catch(e){return toast('Could not list it. Try again.')}l.lid=lid}else{l.lid='me'+Date.now();S.blAh=(S.blAh||[]).concat(l)}
+  l.lid='me'+crypto.randomUUID();S.blAh=(S.blAh||[]).concat(l);
   s.n-=n;if(s.n<=0)BL.sl[i]=null;BL.ah[l.lid]=l;BL.ahSel=null;bSave();toast(`Listed ${blName(l.id)} ×${n} for ${pr} coins.`);bAH('mine')}
-async function bAhCancel(lid){const l=BL.ah[lid];if(!l||!bMine(l))return;if(BL.net){try{const r=LB.db.collection('ah').doc(lid),g=await r.get();if(!g.exists)return toast('That one already sold!');await r.delete()}catch(e){return toast('Could not take it back. Try again.')}}else S.blAh=(S.blAh||[]).filter(x=>x.lid!==lid);delete BL.ah[lid];bAdd(l.id,l.n,l.d??undefined,bEnOk(l.en));bSave();bAH('mine')}
-async function bAhBuy(lid){const l=BL.ah[lid];if(!l||bMine(l))return;if(S.coins<l.p)return toast('Not enough coins.');
-  if(l.bot){delete BL.ah[lid]}else if(BL.net){if(LB.ro)return toast('Buying needs Contributor access.');try{const r=LB.db.collection('ah').doc(lid),g=await r.get();if(!g.exists){delete BL.ah[lid];bAH();return toast('Someone bought it first!')}await r.delete();await LB.db.collection('pay').doc(lid).set({to:l.s,amt:l.p,id:l.id,n:l.n,bn:S.uname||'A player',t:Date.now()})}catch(e){return toast('Could not buy it. Try again.')}delete BL.ah[lid]}
+function bAhCancel(lid){const l=BL.ah[lid];if(!l||!bMine(l))return;
+  if(!fitsListing(l))return toast('Your inventory is full.');
+  S.blAh=(S.blAh||[]).filter(x=>x.lid!==lid);delete BL.ah[lid];bAdd(l.id,l.n,l.d??undefined,bEnOk(l.en));bSave();bAH('mine')}
+function bAhBuy(lid){const l=BL.ah[lid];if(!l||!l.bot)return;if(S.coins<l.p)return toast('Not enough coins.');
+  if(!fitsListing(l))return toast('Your inventory is full.');
+  delete BL.ah[lid];
   S.coins-=l.p;save();top();bAdd(l.id,l.n,l.d??undefined,bEnOk(l.en));sfx('coin');toast(`You bought ${blName(l.id)} ×${l.n}!`);bSave();bAH()}
-function bAhTick(){if(BL.net)return;const now=Date.now();(S.blAh||[]).slice().forEach(l=>{const fair=bValue({id:l.id,n:1,d:l.d})*l.n;if(now-l.t>25000&&l.p<=Math.max(3,fair*2.2)&&Math.random()<.15){S.blAh=S.blAh.filter(x=>x.lid!==l.lid);delete BL.ah[l.lid];S.coins+=l.p;save();top();sfx('coin');const b=BL.bots[Math.floor(Math.random()*BL.bots.length)];toast(`${b.n} 🤖 bought your ${blName(l.id)} for ${l.p} coins!`,true)}})}
+function bAhTick(){if(BL.net||LB.client)return;const now=Date.now();(S.blAh||[]).slice().forEach(l=>{const fair=bValue({id:l.id,n:1,d:l.d})*l.n;if(now-l.t>25000&&l.p<=Math.max(3,fair*2.2)&&Math.random()<.15){S.blAh=S.blAh.filter(x=>x.lid!==l.lid);delete BL.ah[l.lid];S.coins+=l.p;save();top();sfx('coin');const b=BL.bots[Math.floor(Math.random()*BL.bots.length)];toast(`${b.n} 🤖 bought your ${blName(l.id)} for ${l.p} coins!`,true)}})}
 function bCmd(t){const c=t.slice(1).split(' ')[0].toLowerCase();if(c==='ah')return bAH();if(c==='shop')return bShop();if(c==='spawn'){const p=BL.p;p.x=BSPX;p.y=BSPY;p.z=BL.top(Math.floor(BSPX),Math.floor(BSPY));p.vz=0;return toast('Back at spawn.')}if(c==='help')return bSys('Commands: /ah auction house, /shop trading post, /spawn go back to spawn');toast('Unknown command. Try /ah, /shop, /spawn or /help.')}
 /* ===== PvP ===== */
 function bAimAtH(e,hz){const p=BL.p,cp=Math.cos(BL.pitch),fx=Math.cos(BL.yaw)*cp,fy=Math.sin(BL.yaw)*cp,fz=Math.sin(BL.pitch),rx=e.x-p.x,ry=e.y-p.y,rz=e.z+hz-(p.z+1.6),d=Math.hypot(rx,ry,rz);return d<3.6&&(rx*fx+ry*fy+rz*fz)/d>.86}

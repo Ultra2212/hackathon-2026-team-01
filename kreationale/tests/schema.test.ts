@@ -63,18 +63,18 @@ beforeAll(async () => {
 afterAll(() => db.close());
 
 describe("playground database rules", () => {
-  it("accepts exactly the collections the playground uses", async () => {
+  it("keeps historical collections alongside the live world", async () => {
     const used = [...new Set([...readFileSync(APP, "utf8").matchAll(/collection\('([a-z]+)'\)/g)].map((match) => match[1]))].sort();
     const { rows } = await db.query<{ def: string }>(
       `select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'docs_collection_known'`,
     );
     const allowed = [...rows[0].def.matchAll(/'([a-z]+)'/g)].map((match) => match[1]).sort();
-    expect(used).toEqual(["ah", "blocks", "chat", "hits", "pay", "players", "pos"]);
-    expect(allowed).toEqual(used);
+    expect(used).toEqual(["blocks", "chat", "hits", "pos"]);
+    expect(allowed).toEqual([...used, "ah", "pay", "players"].sort());
   });
 
-  it("lets a player write only their own score, position, hits and chat", async () => {
-    for (const name of ["players", "pos", "hits", "chat"]) {
+  it("lets a player write only their own position, hits and chat", async () => {
+    for (const name of ["pos", "hits", "chat"]) {
       await as(ADA, () => put(name, ADA, { n: "Ada" }));
       await as(ADA, () => put(name, ADA, { n: "Ada", t: 2 }));
       await expect(as(BEN, () => put(name, ADA, { n: "Ben" }))).rejects.toThrow(/row-level security/);
@@ -95,15 +95,57 @@ describe("playground database rules", () => {
     expect(await as(ADA, () => drop("blocks", "v2_4_5_6"))).toBe(0);
   });
 
-  it("runs the auction house the way the playground does", async () => {
-    const listing = `${ADA.slice(0, 24)}_1700000000000`;
-    await as(ADA, () => put("ah", listing, { s: ADA, sn: "Ada", id: "stone", n: 4, p: 20 }));
-    await expect(as(BEN, () => put("ah", `${ADA.slice(0, 24)}_2`, { s: ADA }))).rejects.toThrow(/row-level security/);
-    await expect(as(BEN, () => put("ah", `${BEN.slice(0, 24)}_3`, { s: ADA }))).rejects.toThrow(/row-level security/);
-    expect(await as(BEN, () => drop("ah", listing))).toBe(1);
-    await as(BEN, () => put("pay", listing, { to: ADA, amt: 20, bn: "Ben" }));
-    expect(await as(CAT, () => drop("pay", listing))).toBe(0);
-    expect(await as(ADA, () => drop("pay", listing))).toBe(1);
+  type Account = {
+    coins: number; stock: Record<string, number>; version: number;
+    listings: { lid: string }[]; challenge: string; a: number; b: number; pts: number;
+  };
+  const market = (user: string | null, args = "") => as(user, async () =>
+    (await db.query<{ account: Account }>(`select public.playground_market(${args}) account`)).rows[0].account);
+
+  it("blocks direct payments, listings, scores and account edits", async () => {
+    await expect(as(ADA, () => put("pay", "fake", { to: ADA, amt: 99 }))).rejects.toThrow();
+    await expect(as(ADA, () => put("ah", ADA.slice(0,24)+"_1", { s: ADA }))).rejects.toThrow();
+    await expect(as(ADA, () => put("players", ADA, { pts: 999 }))).rejects.toThrow();
+    await expect(as(ADA, () => db.exec("update public.market_accounts set coins=999"))).rejects.toThrow();
+    await expect(market(null)).rejects.toThrow();
+  });
+
+  it("escrows stock and transfers once, with no client-supplied settlement", async () => {
+    const list = "'list',product=>'apple',amount=>1,cost=>25,expected=>0";
+    const seller = await market(ADA, list);
+    expect(seller.stock.apple).toBe(1);
+    await expect(market(ADA, list)).rejects.toThrow();
+    const lid = seller.listings[0].lid;
+    const buy = `'buy','${lid}'`;
+    expect(await as(BEN, () => drop("ah", lid))).toBe(0);
+    await expect(as(BEN, () => db.query("delete from public.market_listings where lid=$1",[lid]))).rejects.toThrow();
+    await expect(market(BEN, `'cancel','${lid}'`)).rejects.toThrow();
+    await expect(market(ADA, buy)).rejects.toThrow();
+    const buyer = await market(BEN, buy + ",cost=>1");
+    expect(buyer).toMatchObject({ coins:75, stock:{ apple:3 }, listings:[] });
+    await expect(market(CAT, buy)).rejects.toThrow();
+    expect((await market(ADA)).coins).toBe(125);
+  });
+
+  it("rolls back invalid listings and failed purchases and returns escrow once", async () => {
+    const list = "'list',product=>'iron',amount=>1,expected=>0,cost=>";
+    await expect(market(CAT,list+"0")).rejects.toThrow();
+    const seller = await market(CAT,list+"999");
+    const lid = seller.listings[0].lid;
+    await expect(market(BEN,`'buy','${lid}'`)).rejects.toThrow(/funds/);
+    expect((await market(CAT)).listings).toEqual(seller.listings);
+    const cancel = `'cancel','${lid}'`;
+    expect(await market(CAT,cancel)).toMatchObject({coins:100,stock:{iron:1},listings:[]});
+    await expect(market(CAT,cancel)).rejects.toThrow();
+  });
+
+  it("requires the current correct answer and awards fixed points once", async () => {
+    const q = await market(ADA);
+    const submit = `'score',player=>'Ada',question=>'${q.challenge}',answer=>`;
+    await expect(market(ADA,submit+"0")).rejects.toThrow();
+    expect((await market(ADA,submit+q.a*q.b)).pts).toBe(10);
+    await expect(market(ADA,submit+q.a*q.b)).rejects.toThrow();
+    expect((await market(ADA)).pts).toBe(10);
   });
 
   it("stamps the owner from the session, whatever the client sends", async () => {

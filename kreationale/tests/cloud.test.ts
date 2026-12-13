@@ -74,3 +74,13 @@ describe("cloud route", () => {
     expect(earned.draft).toBe("Yes, x = 5.");
   });
 });
+
+it("bounds streamed request bytes and releases both busy slots", async () => {
+  vi.stubEnv("KREFLUX_API_KEY", "test-key");
+  const first = post("é".repeat(74000));
+  const second = post({});
+  expect((await post({})).status).toBe(429);
+  expect((await first).status).toBe(413);
+  expect((await second).status).toBe(400);
+  expect((await post({})).status).toBe(400);
+});

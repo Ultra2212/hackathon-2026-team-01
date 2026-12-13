@@ -58,7 +58,9 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
       let open = true;
 
       const apply = (change: DocChange) => {
-        if (change.kind === "put") rows.set(change.row.id, change.row.data);
+        if (change.kind === "put") {
+          if (cap === undefined || rows.size < cap || rows.has(change.row.id)) rows.set(change.row.id, change.row.data);
+        }
         else rows.delete(change.id);
       };
       const emit = () => {
@@ -68,11 +70,30 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
         if (open) fail(error);
       };
 
+      // Refill from the backend after a deletion, keeping at most cap rows.
+      const load = () => {
+        early ??= [];
+        backend.list(name, cap).then((listed) => {
+          if (!open) return;
+          rows.clear();
+          for (const row of listed) apply({ kind: "put", row });
+          const wasFull = rows.size === cap;
+          for (const change of early ?? []) apply(change);
+          early = null;
+          if (wasFull && rows.size !== cap) load();
+          else emit();
+        }, report);
+      };
+
       const stop = backend.watch(
         name,
         (change) => {
           if (early) {
             early.push(change);
+            return;
+          }
+          if (change.kind === "remove" && rows.size === cap && rows.has(change.id)) {
+            load();
             return;
           }
           apply(change);
@@ -81,12 +102,7 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
         report,
       );
 
-      backend.list(name, cap).then((listed) => {
-        for (const row of listed) rows.set(row.id, row.data);
-        for (const change of early ?? []) apply(change);
-        early = null;
-        emit();
-      }, report);
+      load();
 
       return () => {
         open = false;

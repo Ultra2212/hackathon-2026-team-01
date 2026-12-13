@@ -213,7 +213,9 @@ export function buildQuadratic(equation: string, opts: BuildOptions = {}): Probl
   const b = r9((pl.c[1] - pr.c[1]) / lead);
   const c = r9((pl.c[0] - pr.c[0]) / lead);
   if (!Number.isInteger(b) || !Number.isInteger(c)) return null;
-  const roots = solve(pl, pr).map(r9).sort((x, y) => x - y);
+  const solutions = solve(pl, pr);
+  if (solutions === "all") return null;
+  const roots = solutions.map(r9).sort((x, y) => x - y);
   if (roots.length !== 2 || !roots.every(Number.isInteger)) return null;
   const v = parsed.variable;
   const [r1, r2] = roots as [number, number];
@@ -538,13 +540,29 @@ export function buildPythagoras(a: number, b: number, opts: BuildOptions = {}): 
 }
 
 /** Turns something a student typed into a problem, when it belongs to a family the sealer can solve. */
-export function problemFromText(input: string): Problem | null {
-  const text = input
+function cleanInput(input: string) {
+  return input
     .trim()
     .replace(/^(?:please\s+)?(?:solve|evaluate|simplify|calculate|compute|work out|find|what is|what's)\b[\s:]*/i, "")
     .replace(/^for\s+[a-z]\s*[:,]?\s*/i, "")
     .replace(/\s+for\s+[a-z]\s*$/i, "")
     .replace(/[?.!\s]+$/, "");
+}
+
+export function equationNotice(input: string): string | null {
+  const text = cleanInput(input);
+  if (text.length > 80 || !text.includes("=")) return null;
+  const parsed = parseMath(text);
+  if (!parsed?.variable || parsed.nodes.length !== 2) return null;
+  const [l, r] = parsed.nodes.map(evalPoly);
+  if (!l || !r) return null;
+  const solutions = solve(l, r);
+  if (solutions === "all") return "Both sides simplify to the same expression. Every real number works (infinitely many solutions).";
+  return solutions.length === 0 ? "This equation has no real solutions." : null;
+}
+
+export function problemFromText(input: string): Problem | null {
+  const text = cleanInput(input);
   if (!text || text.length > 80) return null;
   const id = `typed:${text}`;
 
