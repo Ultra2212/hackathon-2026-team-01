@@ -131,3 +131,16 @@ describe("playground document store", () => {
     expect((await ref.get()).data()).toEqual({ pts: 10 });
   });
 });
+
+ it("keeps live snapshots within the requested limit", async () => {
+  const { backend } = memoryBackend({ players: { u1: { pts: 10 } } });
+  const store = createDocStore(backend);
+  const seen: QuerySnapshot[] = [];
+  const stop = store.collection("players").limit(1).onSnapshot(s => seen.push(s));
+  await settle();
+  await store.collection("players").doc("u2").set({ pts: 20 });
+  expect(seen.map(s => s.docs.length)).toEqual([1, 1]);
+  await store.collection("players").doc("u1").delete();
+  expect(view(seen[seen.length - 1]!)).toEqual({ u2: { pts: 20 } });
+  stop();
+});
