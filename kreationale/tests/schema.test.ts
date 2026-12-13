@@ -148,6 +148,32 @@ describe("playground database rules", () => {
     expect((await market(ADA)).pts).toBe(10);
   });
 
+  it("caps daily rewards even after the per-answer cooldown", async () => {
+    const q = await market(BEN);
+    await db.exec(`update public.market_accounts set daily_count=100, scored_at=now()-interval '1 minute' where uid='${BEN}'`);
+    await expect(market(BEN, `'score',player=>'Ben',question=>'${q.challenge}',answer=>${q.a*q.b}`))
+      .rejects.toThrow(/Daily limit/);
+    expect(await market(BEN)).toMatchObject({ coins: q.coins, pts: q.pts, stock: q.stock });
+  });
+
+  it("rolls back both balances and inventory if settlement fails after the transfer", async () => {
+    const initial = await market(CAT);
+    const sale = await market(CAT, `'list',product=>'apple',amount=>1,cost=>5,expected=>${initial.version}`);
+    const buyer = await market(BEN);
+    await db.exec(`
+      create function fail_sale() returns trigger language plpgsql as $$
+      begin raise exception 'settlement failed'; end $$;
+      create trigger fail_sale before delete on market_listings for each row execute function fail_sale();
+    `);
+    try {
+      await expect(market(BEN, `'buy','${sale.listings[0].lid}'`)).rejects.toThrow(/settlement failed/);
+      expect(await market(BEN)).toEqual(buyer);
+      expect(await market(CAT)).toEqual(sale);
+    } finally {
+      await db.exec("drop trigger fail_sale on market_listings; drop function fail_sale()");
+    }
+  });
+
   it("stamps the owner from the session, whatever the client sends", async () => {
     await as(CAT, () =>
       db.query(`insert into public.docs (collection, id, data, owner) values ('chat', $1, '{}', $2)`, [CAT, ADA]),

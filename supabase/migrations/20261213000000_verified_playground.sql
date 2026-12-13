@@ -11,7 +11,8 @@ create table public.market_accounts (
   version bigint not null default 0,
   nickname text check (nickname ~ '^[a-zA-Z0-9_]{3,16}$'),
   week integer, pts integer not null default 0, lw integer, lwpts integer not null default 0,
-  scored_at timestamptz,
+  scored_at timestamptz, previous_scored_at timestamptz,
+  daily_count int not null default 0,
   challenge uuid not null default gen_random_uuid(),
   a int not null default (2+floor(random()*11)),
   b int not null default (2+floor(random()*11))
@@ -70,7 +71,12 @@ begin
     if question is distinct from acct.challenge or answer is distinct from acct.a*acct.b
        or player is null or acct.scored_at > now()-interval '10 seconds'
        then raise exception 'Check answer, challenge or cooldown'; end if;
+    if (acct.scored_at at time zone 'UTC')::date = (now() at time zone 'UTC')::date
+       and acct.daily_count >= 100 then raise exception 'Daily limit reached'; end if;
     update public.market_accounts set nickname=player,
+      daily_count=case when (scored_at at time zone 'UTC')::date = (now() at time zone 'UTC')::date
+        then daily_count+1 else 1 end,
+      previous_scored_at=case when week=wk then previous_scored_at else scored_at end,
       lw=case when week=wk then lw else week end,
       lwpts=case when week=wk then lwpts else pts end,
       pts=case when week=wk then pts+10 else 10 end, week=wk, scored_at=now(),
@@ -84,7 +90,8 @@ begin
   return to_jsonb(acct) || jsonb_build_object(
     'listings',coalesce((select jsonb_agg(l) from public.market_listings l),'[]'),
     'players',coalesce((select jsonb_agg(jsonb_build_object('id',uid,'name',nickname,
-      'week',week,'pts',pts,'lw',lw,'lwpts',lwpts,'t',extract(epoch from scored_at)*1000) order by uid)
+      'week',week,'pts',pts,'lw',lw,'lwpts',lwpts,'t',extract(epoch from scored_at)*1000,
+      'lt',extract(epoch from previous_scored_at)*1000) order by uid)
       from public.market_accounts where week>=wk-1),'[]'));
 end;
 $$;

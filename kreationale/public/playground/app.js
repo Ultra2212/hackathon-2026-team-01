@@ -442,8 +442,8 @@ const LB={db:null,uid:null,rows:[],state:'loading',ro:false,live:false};
 const BADW=['fuck','shit','bitch','cunt','nigg','fag','slut','whore','porn','penis','vagina','nazi','dick','rape'];
 function nameErr(n){if(!/^[A-Za-z0-9_]{3,16}$/.test(n))return'Use 3 to 16 letters, numbers or _ with no spaces.';const s=n.toLowerCase().replace(/[0-9_]/g,c=>({0:'o',1:'i',3:'e',4:'a',5:'s',7:'t',_:''})[c]??c);if(BADW.some(b=>s.includes(b)))return'Please pick a friendlier username.';
   if(LB.rows.some(r=>r.id!==LB.uid&&String(r.name).toLowerCase()===n.toLowerCase()))return'That username is taken. Try another one.';return''}
-const clean=r=>({id:r.id,name:String(r.name||'').slice(0,16),week:+r.week||0,pts:Math.max(0,+r.pts||0),lw:+r.lw||0,lwpts:Math.max(0,+r.lwpts||0),hat:HATS[r.hat]!=null?r.hat:'none',t:+r.t||0});
-function board(w){return LB.rows.map(r=>({...r,score:r.week===w?r.pts:r.lw===w?r.lwpts:0})).filter(r=>r.score>0&&r.name).sort((a,b)=>b.score-a.score||a.t-b.t)}
+const clean=r=>({id:r.id,name:String(r.name||'').slice(0,16),week:+r.week||0,pts:Math.max(0,+r.pts||0),lw:+r.lw||0,lwpts:Math.max(0,+r.lwpts||0),hat:HATS[r.hat]!=null?r.hat:'none',t:+r.t||0,lt:+r.lt||0});
+function board(w){return LB.rows.map(r=>({...r,t:r.week===w?r.t:r.lt,score:r.week===w?r.pts:r.lw===w?r.lwpts:0})).filter(r=>r.score>0&&r.name).sort((a,b)=>b.score-a.score||a.t-b.t)}
 function checkPrize(){const lw=weekNo()-1;if(!LB.live||!LB.uid||S.prized[lw]!=null)return;const b=board(lw),k=b.findIndex(r=>r.id===LB.uid);S.prized[lw]=k>=0&&k<3?k+1:0;
   if(k>=0&&k<3){const P0=PRIZES[k];if(!S.owned.includes(P0.id))S.owned.push(P0.id);toast(`You came ${P0.p} on last week's leaderboard! You won the ${P0.n}. Equip it in the shop.`,true)}save()}
 function refreshLB(){if(location.hash==='#leaderboard')vRanks()}
@@ -452,6 +452,8 @@ async function market(args={}){
   LB.pending=true;
   try{
     const {data,error}=await LB.client.rpc('playground_market',args);
+    if(error?.message==='Daily limit reached')return toast('Daily ranked limit reached. Try again after midnight UTC.');
+    if(error?.code==='23505')return toast('That username is taken.');
     if(error||!data)throw error;
     LB.uid=data.uid;LB.account=data;LB.rows=data.players.map(clean);
     LB.live=true;LB.state='ok';checkPrize();
@@ -461,6 +463,10 @@ async function market(args={}){
     toast('Could not confirm the update. Refresh to check your account.')
   }finally{LB.pending=false;refreshLB()}
 }
+window.addEventListener('market-ready',()=>{
+  LB.client=window.playgroundSupabase;
+  market()
+});
 (async()=>{
   LB.client=window.playgroundSupabase;
   if(!LB.client&&window.claude?.use){
@@ -478,7 +484,7 @@ function vRanks(){applyStyle();rollWeek();const w=weekNo(),b=board(w),me=b.findI
   const mini=h=>dolphin(h).replace('<svg','<svg class="mini"');
   const st={loading:'Loading the leaderboard…',slow:'Can\'t reach the leaderboard right now. Your points are still counted here.',err:'The leaderboard stopped updating. Reload the page to try again.',off:'Online rankings require a signed-in market account. Your weekly solo XP stays here.'}[LB.state];
   const rows=b.slice(0,10).map((r,i)=>`<li class="${r.id===LB.uid?'me':''}"><span class="rk r${i+1}">${i+1}</span>${mini(r.hat)}<b>${esc(r.name)}${r.id===LB.uid?' (you)':''}</b><span class="pts">${r.score.toLocaleString('en-US')} pts</span></li>`).join('');
-  $('v-leaderboard').innerHTML=`<h1>Leaderboard</h1><p class="mut" style="max-width:66ch">Each correct ranked answer earns 10 points, 5 market coins and a gem. Wait 10 seconds between answers. Solo XP stays local. The board resets every week, on ${reset.toLocaleString(undefined,{weekday:'long',hour:'numeric',minute:'2-digit'})} your time. The top 3 win an exclusive accessory for their dolphin that you can't buy in the shop.</p>
+  $('v-leaderboard').innerHTML=`<h1>Leaderboard</h1><p class="mut" style="max-width:66ch">Each correct ranked answer earns 10 points, 5 market coins and a gem. Wait 10 seconds between answers. Up to 100 rewards per UTC day. Solo XP stays local. The board resets every week, on ${reset.toLocaleString(undefined,{weekday:'long',hour:'numeric',minute:'2-digit'})} your time. The top 3 win an exclusive accessory for their dolphin that you can't buy in the shop.</p>
   <div class="two lbw"><div class="card"><div class="row" style="justify-content:space-between"><h2>This week</h2><span class="pill">Resets in ${left(weekEnd(w)-Date.now())}</span></div>
    ${st&&LB.state!=='ok'?`<p class="mut">${st}</p>`:''}${LB.ro?'<p class="mut">You can see the board but can\'t join it. Ask the person who shared this page to give you Contributor access.</p>':''}
    ${LB.state==='ok'?(rows?`<ol class="lb">${rows}</ol>`:'<p class="mut" style="margin-top:12px">No scores yet this week. Answer a ranked question to take first place!</p>'):''}
@@ -495,6 +501,7 @@ function vRanks(){applyStyle();rollWeek();const w=weekNo(),b=board(w),me=b.findI
     e.preventDefault();
     const answer=+e.target.querySelector('input').value;
     if(answer!==LB.account.a*LB.account.b)return toast('Try again.');
+    if(LB.account.scored_at && Date.now()-Date.parse(LB.account.scored_at)<10000)return toast('Wait 10 seconds between answers.');
     market({action:'score',question:LB.account.challenge,answer,player:S.uname})
   };
   const f=$('unf');if(f)f.onsubmit=e=>{e.preventDefault();const n=$('unin').value.trim(),er=nameErr(n);if(er){$('unmsg').textContent=er;return}S.uname=n;save();top();toast(`Welcome to the leaderboard, ${n}!`);vRanks()};

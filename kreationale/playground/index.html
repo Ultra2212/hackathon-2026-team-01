@@ -754,6 +754,11 @@ main{padding-bottom:96px}
 </nav>
 
 <main>
+  <form id="marketAuth" hidden>
+    <label>Market email <input type="email" name="email" autocomplete="email" required></label>
+    <button class="btn" type="submit">Email sign-in link</button>
+    <span role="status"></span>
+  </form>
   <div class="top" id="top"></div>
 
   <section class="view" id="v-home"></section>
@@ -840,6 +845,7 @@ main{padding-bottom:96px}
 <div id="toast" aria-live="polite"></div>
 <script src="/playground/content.js"></script>
 <script src="/playground/app.js"></script>
+<script type="module" src="/src/playground/account.ts"></script>
 <script type="module" src="/src/playground/tutor.ts"></script>
 </body>
 </html>
