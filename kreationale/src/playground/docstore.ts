@@ -62,7 +62,7 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
         else rows.delete(change.id);
       };
       const emit = () => {
-        if (open) next({ docs: [...rows].map(([id, data]) => found(id, data)), metadata: { fromCache: false } });
+        if (open) next({ docs: [...rows].slice(0, cap).map(([id, data]) => found(id, data)), metadata: { fromCache: false } });
       };
       const report = (error: unknown) => {
         if (open) fail(error);
