@@ -37,7 +37,7 @@ function memorize(a,b){const n0=factsKnown();S.facts[a+'x'+b]=1;S.facts[b+'x'+a]
 
 /* ---------- style ---------- */
 let ctxW=null;
-function applyStyle(){const auto=ctxW!=null?WORLDS[ctxW].style:(S.unlocked>=3?'teen':'kid');const st=auto;document.documentElement.dataset.style=st;document.documentElement.dataset.skin=st==='kid'?S.skin:'ocean';return st}
+function applyStyle(){const auto=ctxW!=null?WORLDS[ctxW].style:(S.unlocked>=3?'teen':'kid');const st=auto;document.documentElement.dataset.style=st;document.documentElement.dataset.theme=st==='kid'?'light':'dark';document.documentElement.dataset.skin=st==='kid'?S.skin:'ocean';return st}
 
 /* ---------- art ---------- */
 const INK='#13213c';let SPN=0;
@@ -1774,12 +1774,12 @@ $('play').onclick=()=>{if(playing){cancelAnimationFrame(playing);playing=null;$(
 const F=[{n:3,d:4},{n:2,d:3}];let chal=false;
 function drawPizza(){
   $('pz').innerHTML=F.map((f,i)=>`<div>${M.pizza(f.n,f.d,200)}<div class="n">${chal?'?':f.n+'/'+f.d}</div>${chal?'':`<label for="n${i}">Slices taken <b>${f.n}</b></label><input type="range" id="n${i}" min="0" max="${f.d}" value="${f.n}" data-i="${i}" data-p="n"><label for="d${i}">Cut into <b>${f.d}</b></label><input type="range" id="d${i}" min="1" max="12" value="${f.d}" data-i="${i}" data-p="d"><p class="mut" style="text-align:center">= ${Math.round(f.n/f.d*100)}%</p>`}</div>`).join('');
-  const[a,b]=F,l=a.n*b.d,r=b.n*a.d;$('pAns').hidden=!chal;
+  const[a,b]=F,l=a.n*b.d,r=b.n*a.d;$('pAns').hidden=!chal;$('pAns').querySelectorAll('button').forEach(x=>{x.disabled=!chal});
   $('vs').textContent=chal?'Which pizza has more on the plate?':l===r?`${a.n}/${a.d} = ${b.n}/${b.d}. Same amount!`:`${l>r?a.n+'/'+a.d:b.n+'/'+b.d} is bigger`;
   $('ptip').textContent=chal?'Tip: count the slices, or cross-multiply the fractions.':`Trick: cross-multiply. ${a.n} × ${b.d} = ${l} and ${b.n} × ${a.d} = ${r}, so the bigger product wins.`}
 $('pz').oninput=e=>{const t=e.target,i=+t.dataset.i;F[i][t.dataset.p]=+t.value;if(F[i].n>F[i].d)F[i].n=F[i].d;drawPizza();$(t.id).focus()};
 $('pch').onclick=()=>{F.forEach(f=>{f.d=ri(2,12);f.n=ri(1,f.d)});chal=true;drawPizza()};
-$('pAns').onclick=e=>{const b=e.target.closest('[data-pa]');if(!b)return;const[a,c]=F,l=a.n*c.d,r=c.n*a.d,ans=l===r?2:l>r?0:1;chal=false;drawPizza();if(+b.dataset.pa===ans){$('vs').textContent='Correct! '+$('vs').textContent;gain(10,'a pizza challenge')}else $('vs').textContent='Not quite. '+$('vs').textContent};
+$('pAns').onclick=e=>{const b=e.target.closest('[data-pa]');if(!b||!chal)return;const[a,c]=F,l=a.n*c.d,r=c.n*a.d,ans=l===r?2:l>r?0:1;chal=false;drawPizza();if(+b.dataset.pa===ans){$('vs').textContent='Correct! '+$('vs').textContent;gain(10,'a pizza challenge')}else $('vs').textContent='Not quite. '+$('vs').textContent};
 
 /* ---------- arcade: prime hunt ---------- */
 let out=new Set(),found=new Set(),chosen=2;
@@ -1787,9 +1787,12 @@ const isP=n=>{if(n<2)return false;for(let i=2;i*i<=n;i++)if(n%i===0)return false
 function drawSieve(){let h='';for(let i=1;i<=100;i++){const c=i===1||out.has(i)?'out':found.has(i)?'pr':i===chosen?'hint':'';h+=`<button data-n="${i}" class="${c}">${i}</button>`}$('sv').innerHTML=h;$('pick').textContent=chosen;$('pc').textContent=found.size}
 $('sv').onclick=e=>{const b=e.target.closest('button');if(!b)return;const n=+b.dataset.n;if(n===1){$('pmsg').textContent='1 is not prime, because a prime needs exactly two divisors.';return}if(out.has(n)){$('pmsg').textContent=`${n} is crossed out. It has a smaller divisor.`;return}chosen=n;$('pmsg').textContent=`Ready to cross out multiples of ${n}.`;drawSieve()};
 $('cross').onclick=()=>{if(found.size===25)return;if(!isP(chosen)){$('pmsg').textContent=`${chosen} isn't prime. Pick a number that hasn't been crossed out.`;return}
+  if(found.has(chosen)){$('pmsg').textContent=`You already crossed out the multiples of ${chosen}. Pick a number that is still blue.`;return}
   found.add(chosen);let k=0;for(let m=chosen*2;m<=100;m+=chosen)if(!out.has(m)){out.add(m);k++}
-  if(chosen*chosen>100){for(let i=2;i<=100;i++)if(!out.has(i))found.add(i);drawSieve();$('pmsg').textContent=`${chosen} × ${chosen} is bigger than 100, so every number left is prime. You found all 25!`;gain(80,'finding every prime');return}
-  let nx=chosen+1;while(out.has(nx))nx++;chosen=nx;drawSieve();$('pmsg').textContent=`Crossed out ${k} number${k===1?'':'s'}. The next survivor is ${nx}, so it must be prime.`};
+  /* The smallest number that is neither crossed out nor already found is always prime. */
+  let nx=0;for(let i=2;i<=100;i++)if(!out.has(i)&&!found.has(i)){nx=i;break}
+  if(!nx){drawSieve();$('pmsg').textContent=`Crossed out ${k} number${k===1?'':'s'}. Nothing is left to cross out. You found all 25!`;if(found.size===25)gain(80,'finding every prime');return}
+  chosen=nx;drawSieve();$('pmsg').textContent=chosen*chosen>100?`Crossed out ${k} number${k===1?'':'s'}. ${nx} × ${nx} is bigger than 100, so ${nx} has nothing new to cross out. Click each remaining number to mark it prime.`:`Crossed out ${k} number${k===1?'':'s'}. The next survivor is ${nx}, so it must be prime.`};
 $('reset').onclick=()=>{out=new Set();found=new Set();chosen=2;drawSieve();$('pmsg').textContent='Start with 2. Every even number after it can’t be prime.'};
 [2,3].forEach(p=>{found.add(p);for(let m=p*2;m<=100;m+=p)out.add(m)});chosen=5;drawSieve();$('pmsg').textContent='2 and 3 are done. 5 survived, so it must be prime. Cross out its multiples next.';
 
