@@ -96,7 +96,18 @@ export default async function handler(req: Request): Promise<Response> {
 
   let body: unknown;
   try {
-    body = await req.json();
+    const reader = req.body?.getReader();
+    if (!reader) return json({ error: "invalid_json" }, 400);
+    const decoder = new TextDecoder();
+    let raw = "", size = 0;
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 147456) { await reader.cancel(); return json({ error: "request_too_large" }, 413); }
+      raw += decoder.decode(value, {stream: true});
+    }
+    body = JSON.parse(raw + decoder.decode());
   } catch {
     return json({ error: "invalid_json" }, 400);
   }
