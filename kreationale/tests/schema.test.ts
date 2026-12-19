@@ -174,6 +174,20 @@ describe("playground database rules", () => {
     }
   });
 
+  it("reserves names before scoring and keeps them when an older tab submits", async () => {
+    const rename = (user: string | null, name: string) => as(user, () =>
+      db.query("select public.set_market_username($1)", [name]));
+    await expect(rename(null, "User")).rejects.toThrow();
+    await expect(rename(CAT, "x")).rejects.toThrow();
+    await rename(CAT, "NewName");
+    await expect(rename(BEN, "newname")).rejects.toThrow(/unique/);
+    const q = await market(CAT);
+    const result = await market(CAT, `'score',player=>'OldName',question=>'${q.challenge}',answer=>${q.a*q.b}`);
+    expect(result).toMatchObject({nickname:"NewName",pts:q.pts+10});
+    await expect(market(CAT, `'score',player=>'NewName',question=>'${result.challenge}',answer=>${result.a*result.b}`))
+      .rejects.toThrow(/cooldown/);
+  });
+
   it("stamps the owner from the session, whatever the client sends", async () => {
     await as(CAT, () =>
       db.query(`insert into public.docs (collection, id, data, owner) values ('chat', $1, '{}', $2)`, [CAT, ADA]),

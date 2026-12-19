@@ -17,7 +17,14 @@ const fresh=()=>({name:'',placed:false,grade:'',unlocked:0,xp:0,coins:100,done:{
 let S=fresh();
 try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s)S=Object.assign(fresh(),s)}catch(e){}
 S.style='auto';
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+// Keep solo cosmetics and username separate from the signed-in view.
+let soloProfile=null;
+const save=()=>{try{
+  const state=soloProfile?{...S,uname:soloProfile.uname,
+    owned:S.owned.filter(id=>!isPrize(id)).concat(soloProfile.prizes),
+    hat:soloProfile.hat}:S;
+  localStorage.setItem(KEY,JSON.stringify(state))
+}catch(e){}};
 const RANKS=[[0,'Number Newbie'],[200,'Counting Cub'],[500,'Times Table Tamer'],[900,'Fraction Fan'],[1400,'Equation Explorer'],[2000,'Algebra Ace'],[2800,'Trig Tracker'],[3800,'Calculus Captain']];
 const rankI=x=>RANKS.reduce((a,r,i)=>x>=r[0]?i:a,0);
 function toast(t,up){const d=document.createElement('div');d.textContent=t;if(up)d.className='up';$('toast').appendChild(d);setTimeout(()=>d.remove(),up?4200:2600)}
@@ -179,13 +186,17 @@ function vProfile(){applyStyle();
   <div><h3>Placement quiz</h3><p class="mut">Retake it to find a better starting world. Your XP and coins stay.</p><button class="btn ghost" data-go="placement">Retake placement quiz</button></div>
   <div><h3>Start fresh</h3><p class="mut">Clears XP, coins, levels, streak, high scores, chart and shop items saved in this browser.</p><div class="row"><button class="btn ghost" id="rs1">Reset all progress</button><button class="btn" id="rs2" hidden style="background:var(--bad);color:#fff">Yes, reset everything</button></div></div>
   <p class="note">Progress is saved in this browser only.</p></div>`;
-  $('unf2').onsubmit=e=>{e.preventDefault();const n=$('nm').value.trim();if(n===S.uname)return;const er=nameErr(n);$('unmsg2').textContent=er||'Saved!';if(er)return;S.uname=n;save();top();};
+  $('unf2').onsubmit=async e=>{
+    e.preventDefault();
+    const message=$('unmsg2');
+    if(await saveUsername($('nm').value.trim(),message))message.textContent='Saved!'
+  };
   $('smus').onchange=e=>{sndPref().music=e.target.checked;save();sndVol();if(e.target.checked){SND.started=true;musicForView()}else musicStop();top()};
   $('ssfx').onchange=e=>{sndPref().sfx=e.target.checked;save();sndVol();top()};
   $('svol').oninput=e=>{sndPref().vol=+e.target.value;save();sndVol()};
   $('stest').onclick=()=>{sfx('right');setTimeout(()=>sfx('wrong'),700)};
   $('rs1').onclick=()=>{$('rs2').hidden=false};
-  $('rs2').onclick=()=>{const n=S.name,u=S.uname,pz=S.prized,ow=S.owned.filter(x=>PRIZES.some(p=>p.id===x));S=fresh();S.name=n;S.uname=u;S.prized=pz;S.owned.push(...ow);save();top();toast('Progress reset. Fresh start!');go('placement')};
+  $('rs2').onclick=()=>{const n=S.name,u=S.uname,pz=S.prized,ow=S.owned.filter(x=>PRIZES.some(p=>p.id===x));S=fresh();S.name=n;S.uname=u;S.prized=pz;S.owned.push(...ow);save();top();location.hash='placement';location.reload()};
 }
 
 
@@ -444,19 +455,62 @@ function nameErr(n){if(!/^[A-Za-z0-9_]{3,16}$/.test(n))return'Use 3 to 16 letter
   if(LB.rows.some(r=>r.id!==LB.uid&&String(r.name).toLowerCase()===n.toLowerCase()))return'That username is taken. Try another one.';return''}
 const clean=r=>({id:r.id,name:String(r.name||'').slice(0,16),week:+r.week||0,pts:Math.max(0,+r.pts||0),lw:+r.lw||0,lwpts:Math.max(0,+r.lwpts||0),hat:HATS[r.hat]!=null?r.hat:'none',t:+r.t||0,lt:+r.lt||0});
 function board(w){return LB.rows.map(r=>({...r,t:r.week===w?r.t:r.lt,score:r.week===w?r.pts:r.lw===w?r.lwpts:0})).filter(r=>r.score>0&&r.name).sort((a,b)=>b.score-a.score||a.t-b.t)}
-function checkPrize(){const lw=weekNo()-1;if(!LB.live||!LB.uid||S.prized[lw]!=null)return;const b=board(lw),k=b.findIndex(r=>r.id===LB.uid);S.prized[lw]=k>=0&&k<3?k+1:0;
-  if(k>=0&&k<3){const P0=PRIZES[k];if(!S.owned.includes(P0.id))S.owned.push(P0.id);toast(`You came ${P0.p} on last week's leaderboard! You won the ${P0.n}. Equip it in the shop.`,true)}save()}
+const isPrize=id=>PRIZES.some(p=>p.id===id);
+function applyAccount(data){
+  if(!soloProfile)soloProfile={uname:S.uname,hat:S.hat,prizes:S.owned.filter(isPrize)};
+  S.uname=data.nickname||'';
+  if($('nm')&&document.activeElement!==$('nm'))$('nm').value=S.uname;
+  const prefix=data.uid+':';
+  const awards=Object.entries(S.prized).filter(([key])=>key.startsWith(prefix)).map(([,place])=>place);
+  S.owned=S.owned.filter(id=>!isPrize(id));
+  PRIZES.forEach((p,i)=>{if(awards.includes(i+1))S.owned.push(p.id)});
+  const lw=weekNo()-1,key=prefix+lw;
+  if(S.prized[key]==null){
+    const k=board(lw).findIndex(r=>r.id===data.uid);
+    const prize=PRIZES[k];
+    S.prized[key]=prize?k+1:0;
+    if(prize){
+      if(!S.owned.includes(prize.id))S.owned.push(prize.id);
+      toast(`You came ${prize.p} on last week's leaderboard! You won the ${prize.n}.`,true)
+    }
+  }
+  S.hat=S.marketHats?.[data.uid]??(isPrize(soloProfile.hat)?'none':soloProfile.hat);
+  if(!S.owned.includes(S.hat))S.hat='none';
+  save();top();
+  if(location.hash==='#shop')vShop()
+}
+async function saveUsername(name,message){
+  const problem=nameErr(name);
+  if(problem){message.textContent=problem;return false}
+  if(LB.client){
+    if(LB.pending){message.textContent='Please wait for the account update.';return false}
+    LB.pending=true;
+    try{
+      const {data,error}=await LB.client.rpc('set_market_username',{player:name});
+      if(error?.code==='23505'){message.textContent='That username is taken.';return false}
+      if(error||data!==name)throw error;
+      if(LB.account)LB.account.nickname=data;
+      const own=LB.rows.find(r=>r.id===LB.uid);
+      if(own)own.name=data
+    }catch{
+      message.textContent='Could not confirm the username. Refresh and try again.';
+      return false
+    }finally{LB.pending=false}
+  }
+  S.uname=name;save();top();return true
+}
 function refreshLB(){if(location.hash==='#leaderboard')vRanks()}
 async function market(args={}){
   if(LB.pending)return;
   LB.pending=true;
   try{
     const {data,error}=await LB.client.rpc('playground_market',args);
+    if(error?.message==='Check answer, challenge or cooldown')return toast('Wait 10 seconds between answers or refresh for the current question.');
     if(error?.message==='Daily limit reached')return toast('Daily ranked limit reached. Try again after midnight UTC.');
     if(error?.code==='23505')return toast('That username is taken.');
     if(error||!data)throw error;
     LB.uid=data.uid;LB.account=data;LB.rows=data.players.map(clean);
-    LB.live=true;LB.state='ok';checkPrize();
+    LB.live=true;LB.state='ok';applyAccount(data);
     return data
   }catch{
     LB.state='err';
@@ -501,10 +555,14 @@ function vRanks(){applyStyle();rollWeek();const w=weekNo(),b=board(w),me=b.findI
     e.preventDefault();
     const answer=+e.target.querySelector('input').value;
     if(answer!==LB.account.a*LB.account.b)return toast('Try again.');
-    if(LB.account.scored_at && Date.now()-Date.parse(LB.account.scored_at)<10000)return toast('Wait 10 seconds between answers.');
     market({action:'score',question:LB.account.challenge,answer,player:S.uname})
   };
-  const f=$('unf');if(f)f.onsubmit=e=>{e.preventDefault();const n=$('unin').value.trim(),er=nameErr(n);if(er){$('unmsg').textContent=er;return}S.uname=n;save();top();toast(`Welcome to the leaderboard, ${n}!`);vRanks()};
+  const f=$('unf');if(f)f.onsubmit=async e=>{
+    e.preventDefault();
+    if(await saveUsername($('unin').value.trim(),$('unmsg'))){
+      toast(`Welcome to the leaderboard, ${S.uname}!`);vRanks()
+    }
+  };
 }
 
 /* ---------- Ocean Quest game ---------- */
@@ -1800,7 +1858,10 @@ document.addEventListener('click',e=>{
   else if(t.hasAttribute('data-daily'))startDaily();
   else if(t.dataset.grade!=null){const w=+t.dataset.grade;PL={step:'quiz',w,best:-1,res:[],rounds:0,total:0,grade:GRADES[w][0]};vPlacement()}
   else if(t.hasAttribute('data-placeskip')){S.placed=true;save();go('home')}
-  else{const id=t.dataset.buy||t.dataset.eq,x=SHOP.find(i=>i.id===id);if(t.dataset.buy){if(S.coins<x.p)return;S.coins-=x.p;S.owned.push(id);toast(`You bought the ${x.n}!`)}S[x.ty]=id;save();top();vShop()}
+  else{const id=t.dataset.buy||t.dataset.eq,x=SHOP.find(i=>i.id===id);if(t.dataset.buy){if(S.coins<x.p)return;S.coins-=x.p;S.owned.push(id);toast(`You bought the ${x.n}!`)}if(!S.owned.includes(id))return;
+    S[x.ty]=id;
+    if(x.ty==='hat'&&LB.account)(S.marketHats??={})[LB.account.uid]=id;
+    save();top();vShop()}
 });
 
 /* ---------- arcade: speed quiz ---------- */

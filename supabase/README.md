@@ -1,6 +1,6 @@
 # Playground deployment
 
-Apply both migrations in filename order to the same Supabase project. The second migration keeps historical ah, pay and players documents inaccessible to clients. Back up and reconcile any outstanding legacy listings and payments with trusted records before switching users over. No automatic import of client balances, stock or XP is safe.
+Apply all migrations in filename order to the same Supabase project. If the first two migrations are installed, apply only `20261219000000_market_username.sql` before deploying the new client. This adds username reservation and protects renames from stale score submissions. The second migration keeps historical ah, pay and players documents inaccessible to clients. Back up and reconcile any outstanding legacy listings and payments with trusted records before switching users over. No automatic import of client balances, stock or XP is safe.
 
 Set the build variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in GitHub repository variables or the local Vite environment. Use the public project URL and publishable key only. Never ship a service role key. Enable email magic links in Supabase Auth, allow the exact deployed playground URL ending in `/playground/` as a redirect and provision accounts before sign-in. The email link must open in the same browser for PKCE. Rebuild after changing variables.
 

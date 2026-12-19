@@ -271,17 +271,21 @@ export function countOps(n: Node): number {
 /** Real roots of l = r for polynomials of degree two or less. */
 export function solve(l: Poly, r: Poly): number[] | "all" {
   if (l.v && r.v && l.v !== r.v) return [];
-  const [c0, c1, c2] = [l.c[0] - r.c[0], l.c[1] - r.c[1], l.c[2] - r.c[2]];
-  if (Math.abs(c2) > 1e-12) {
-    const disc = c1 * c1 - 4 * c2 * c0;
+  // Compare cancellation against the operands' scale, never an absolute
+  // cutoff that would erase a small but nonzero term compared with zero.
+  const difference = (a: number, b: number) =>
+    Math.abs(a - b) <= Number.EPSILON * 4 * Math.max(Math.abs(a), Math.abs(b)) ? 0 : a - b;
+  const [c0, c1, c2] = l.c.map((coefficient, i) => difference(coefficient, r.c[i]));
+  if (c2 !== 0) {
+    const disc = difference(c1 * c1, 4 * c2 * c0);
     if (disc < 0) return [];
-    const root = Math.sqrt(disc);
-    const a = (-c1 - root) / (2 * c2);
-    const b = (-c1 + root) / (2 * c2);
-    return Math.abs(a - b) < 1e-9 ? [a] : [a, b];
+    if (disc === 0) return [-c1 / (2 * c2)];
+    // Use the product of the roots to avoid cancellation in the smaller root.
+    const q = -0.5 * (c1 + (c1 < 0 ? -1 : 1) * Math.sqrt(disc));
+    return [q / c2, c0 / q].sort((a, b) => a - b);
   }
-  if (Math.abs(c1) > 1e-12) return [-c0 / c1];
-  return Math.abs(c0) <= 1e-12 ? "all" : [];
+  if (c1 !== 0) return [-c0 / c1];
+  return c0 === 0 ? "all" : [];
 }
 
 export function canonNum(v: number): string {

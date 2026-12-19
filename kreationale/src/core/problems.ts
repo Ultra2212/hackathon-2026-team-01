@@ -558,6 +558,12 @@ export function equationNotice(input: string): string | null {
   if (!l || !r) return null;
   const solutions = solve(l, r);
   if (solutions === "all") return "Both sides simplify to the same expression. Every real number works (infinitely many solutions).";
+  if (solutions.length === 1 && l.c[2] !== r.c[2]) {
+    const root = solutions[0];
+    const rounded = Number(root.toPrecision(14));
+    const exact = Math.abs(root - rounded) <= Number.EPSILON * 4 * Math.abs(root);
+    return `One real solution: ${parsed.variable} ${exact ? "=" : "≈"} ${rounded}.`;
+  }
   return solutions.length === 0 ? "This equation has no real solutions." : null;
 }
 
