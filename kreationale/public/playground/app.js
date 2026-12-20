@@ -500,11 +500,12 @@ async function saveUsername(name,message){
   S.uname=name;save();top();return true
 }
 function refreshLB(){if(location.hash==='#leaderboard')vRanks()}
-async function market(args={}){
+async function market(args={},onFailure){
   if(LB.pending)return;
   LB.pending=true;
   try{
     const {data,error}=await LB.client.rpc('playground_market',args);
+    if(error&&onFailure){onFailure(error);return}
     if(error?.message==='Check answer, challenge or cooldown')return toast('Wait 10 seconds between answers or refresh for the current question.');
     if(error?.message==='Daily limit reached')return toast('Daily ranked limit reached. Try again after midnight UTC.');
     if(error?.code==='23505')return toast('That username is taken.');
@@ -513,11 +514,20 @@ async function market(args={}){
     LB.live=true;LB.state='ok';applyAccount(data);
     return data
   }catch{
+    if(onFailure){onFailure(null);return}
     LB.state='err';
     toast('Could not confirm the update. Refresh to check your account.')
   }finally{LB.pending=false;refreshLB()}
 }
-window.addEventListener('market-ready',()=>{
+window.addEventListener('market-ready',event=>{
+  if(event.detail?.db){
+    LB.db=event.detail.db;LB.uid=event.detail.uid;LB.ro=false;
+    // Restoring a session may finish after the solo world was drawn.
+    if(BL&&!BL.net){
+      BL.W=bGen();BL.edits={};BL.dirty=true;
+      bNet()
+    }
+  }
   LB.client=window.playgroundSupabase;
   market()
 });
@@ -526,9 +536,12 @@ window.addEventListener('market-ready',()=>{
   if(!LB.client&&window.claude?.use){
     try{
       const [db,user]=await Promise.all([window.claude.use('db'),window.claude.use('user')]);
-      if(db&&user){LB.uid=await user.id();LB.db=db;LB.ro=user.can&&await user.can('data.write')===false;
+      if(db&&user){
+        const uid=await user.id(),ro=user.can&&await user.can('data.write')===false;
+        if(LB.client)return;
+        LB.uid=uid;LB.db=db;LB.ro=ro;
         if(db.rpc)LB.client=db}
-    }catch{LB.ro=true}
+    }catch{if(!LB.client)LB.ro=true}
   }
   if(LB.client)await market();
   else{LB.state='off';refreshLB()}
@@ -1107,11 +1120,19 @@ function bInit(){if(BL)return;if(S.blV!==2){S.blV=2;S.bl=null;S.blEdits=null}con
   if(S.blEdits&&!LB.db)Object.entries(S.blEdits).forEach(([k,b])=>{const[x,y,z]=k.split('_').map(Number);BL.W[bIdx(x,y,z)]=b;BL.edits[k]=b});
   bVillInit();bBotsInit();bAhInit();bNet()}
 function bNet(){const db=LB.db,uid=LB.uid;if(!db||!uid||BL.net)return;BL.net=true;BL.uid=uid;BL.col=BCOL[Math.floor(hsh(uid.length,uid.charCodeAt(uid.length-1),3)*BCOL.length)];BL.myL=bLookOf(BL.col,S.uname||uid);bArmLook();BL.tJoin=Date.now();BL.hitSeen={};
-  try{db.collection('blocks').onSnapshot(s=>{s.docs.forEach(d=>{if(!d.exists)return;if(!d.id.startsWith('v2_'))return;const v=d.data(),k=d.id.slice(3),[x,y,z]=k.split('_').map(Number);if(![x,y,z].every(Number.isInteger)||typeof v.b!=='number'||!BT[v.b]&&v.b!==0)return;if(x<0||y<0||z<1||x>=BW||y>=BD||z>=BH)return;BL.W[bIdx(x,y,z)]=v.b;BL.edits[k]=v.b});BL.dirty=true},()=>{});
-    db.collection('pos').onSnapshot(s=>{const now=Date.now();s.docs.forEach(d=>{if(!d.exists||d.id===uid)return;const v=d.data();if(typeof v.x!=='number')return;const o=BL.others[d.id]||(BL.others[d.id]={rx:v.x,ry:v.y,rz:v.z});Object.assign(o,{x:v.x,y:v.y,z:v.z,f:v.f,yw:typeof v.yw==='number'?v.yw:null,n:String(v.n||'Player').slice(0,16),c:BCOL.includes(v.c)?v.c:'#3d8bea',t:v.t||0});const ar=String(v.ar||'0000').slice(0,4).split('').map(c=>'igc'.includes(c)?c:0);if(!o.L||o.L.c!==o.c||o.L.ar.join()!==ar.join())o.L={...bLookOf(o.c,o.n),ar}})},()=>{});
-    db.collection('hits').onSnapshot(s=>{s.docs.forEach(d=>{if(!d.exists||d.id===uid)return;const v=d.data();if(v.to!==uid||typeof v.t!=='number')return;if(v.t<=(BL.hitSeen[d.id]||BL.tJoin)||Date.now()-v.t>8000)return;BL.hitSeen[d.id]=v.t;const dm=Math.max(1,Math.min(8,+v.dmg||1));bHurt(dm,'player',String(v.n||'A player').slice(0,16));if(Number.isFinite(+v.kx)&&Number.isFinite(+v.ky))bKnock(Math.max(-1,Math.min(1,+v.kx)),Math.max(-1,Math.min(1,+v.ky)))})},()=>{});
-    db.collection('chat').onSnapshot(s=>{const all=[];s.docs.forEach(d=>{if(!d.exists)return;const v=d.data();(Array.isArray(v.m)?v.m:[]).forEach(m=>{if(m&&typeof m.x==='string')all.push({n:String(v.n||'Player').slice(0,16),x:m.x.slice(0,140),t:+m.t||0,me:d.id===uid})})});all.sort((a,b)=>a.t-b.t);BL.chat=all.slice(-40);bChatDraw()},()=>{})}catch(e){}}
-async function bEdit(x,y,z,b){BL.W[bIdx(x,y,z)]=b;const k=`${x}_${y}_${z}`;BL.edits[k]=b;BL.dirty=true;if(BL.net&&!LB.ro){try{await LB.db.collection('blocks').doc('v2_'+k).set({b,t:Date.now()})}catch(e){if(!BL.warned){BL.warned=true;toast('You can build, but only you will see it. Ask the owner for Contributor access to build in the shared world.')}}}else if(!BL.net)bSave()}
+  if($('bChatI')&&!LB.ro)$('bChatI').placeholder='Press T to chat';
+  BL.syncing=new Set(['blocks','pos','hits','chat']);
+  const watch=(name,apply)=>db.collection(name).onSnapshot(snapshot=>{
+    apply(snapshot);BL.syncing.delete(name)
+  },()=>{
+    BL.syncing.add(name);
+    toast('Shared world sync interrupted. Refresh if it does not reconnect.')
+  });
+  try{watch('blocks',s=>{s.docs.forEach(d=>{if(!d.exists)return;if(!d.id.startsWith('v2_'))return;const v=d.data(),k=d.id.slice(3),[x,y,z]=k.split('_').map(Number);if(![x,y,z].every(Number.isInteger)||typeof v.b!=='number'||!BT[v.b]&&v.b!==0)return;if(x<0||y<0||z<1||x>=BW||y>=BD||z>=BH)return;BL.W[bIdx(x,y,z)]=v.b;BL.edits[k]=v.b});BL.dirty=true});
+    watch('pos',s=>{const active=new Set(s.docs.map(d=>d.id));for(const id in BL.others)if(!active.has(id))delete BL.others[id];s.docs.forEach(d=>{if(!d.exists||d.id===uid)return;const v=d.data();if(![v.x,v.y,v.z].every(Number.isFinite))return;const o=BL.others[d.id]||(BL.others[d.id]={rx:v.x,ry:v.y,rz:v.z});Object.assign(o,{x:v.x,y:v.y,z:v.z,f:v.f,yw:typeof v.yw==='number'?v.yw:null,n:String(v.n||'Player').slice(0,16),c:BCOL.includes(v.c)?v.c:'#3d8bea',t:v.t||0});const ar=String(v.ar||'0000').slice(0,4).split('').map(c=>'igc'.includes(c)?c:0);if(!o.L||o.L.c!==o.c||o.L.ar.join()!==ar.join())o.L={...bLookOf(o.c,o.n),ar}})});
+    watch('hits',s=>{s.docs.forEach(d=>{if(!d.exists||d.id===uid)return;const v=d.data();if(v.to!==uid||typeof v.t!=='number')return;if(v.t<=(BL.hitSeen[d.id]||BL.tJoin)||Date.now()-v.t>8000)return;BL.hitSeen[d.id]=v.t;const dm=Math.max(1,Math.min(8,+v.dmg||1));bHurt(dm,'player',String(v.n||'A player').slice(0,16));if(Number.isFinite(+v.kx)&&Number.isFinite(+v.ky))bKnock(Math.max(-1,Math.min(1,+v.kx)),Math.max(-1,Math.min(1,+v.ky)))})});
+    watch('chat',s=>{const all=[];s.docs.forEach(d=>{if(!d.exists)return;const v=d.data();(Array.isArray(v.m)?v.m:[]).forEach(m=>{if(m&&typeof m.x==='string')all.push({n:String(v.n||'Player').slice(0,16),x:m.x.slice(0,140),t:+m.t||0,me:d.id===uid})})});all.sort((a,b)=>a.t-b.t);BL.chat=all.slice(-40);bChatDraw()})}catch{toast('Could not connect to the shared world. Reload to retry.')}}
+async function bEdit(x,y,z,b){BL.W[bIdx(x,y,z)]=b;const k=`${x}_${y}_${z}`;BL.edits[k]=b;BL.dirty=true;if(BL.net&&!LB.ro){try{await LB.db.collection('blocks').doc('v2_'+k).set({b,t:Date.now()})}catch(e){if(!BL.warned){BL.warned=true;toast('Block edit was not shared. Check your connection and sign-in.')}}}else if(!BL.net)bSave()}
 function bPush(){if(!BL.net||LB.ro)return;const p=BL.p,now=Date.now(),yw=+(BL.fp?BL.yaw:(BL.myYaw||0)).toFixed(1),sig=[p.x.toFixed(1),p.y.toFixed(1),p.z.toFixed(1),yw].join();if(sig===BL.lastSent&&now-BL.lastPos<10000)return;if(now-BL.lastPos<600)return;BL.lastPos=now;BL.lastSent=sig;
   LB.db.collection('pos').doc(BL.uid).set({x:+p.x.toFixed(2),y:+p.y.toFixed(2),z:+p.z.toFixed(2),f:p.f,yw,ar:(BL.myL.ar||[]).map(c=>c||0).join(''),n:S.uname||'Player',c:BL.col,t:now}).catch(()=>{})}
 /* --- inventory --- */
@@ -1137,12 +1158,12 @@ function bHud(){if(!$('bHot'))return;
   $('bEnBar').style.width=BL.en+'%';$('bEnTxt').textContent=Math.ceil(BL.en)+' / 100';$('bEnBar').parentNode.classList.toggle('low',BL.en<15);
   $('bHot').innerHTML=BL.sl.slice(0,9).map((s,i)=>bSlotHtml(s,'hs:'+i,i===BL.sel?'on':'').replace('</button>',`<small>${i+1}</small></button>`)).join('');
   $('bHot').querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{BL.sel=+b.dataset.k.slice(3);bHud()});$('bOff').innerHTML=bSlotHtml(BL.off,'offh','');$('bOff').title='Offhand (F to swap)';
-  const on=Object.values(BL.others).filter(o=>Date.now()-o.t<20000).length;$('bOnline').textContent=(BL.net?`👥 ${on+1} online`:'👤 Solo')+` · 🤖 ${(BL.bots||[]).length} bots`}
+  const on=Object.values(BL.others).filter(o=>Date.now()-o.t<20000).length;$('bOnline').textContent=(BL.net?BL.syncing?.size?'Connecting…':`👥 ${on+1} online`:'👤 Solo')+` · 🤖 ${(BL.bots||[]).length} bots`}
 function bChatDraw(){const m=$('bMsgs');if(!m)return;m.innerHTML=BL.chat.concat(BL.botChat||[]).sort((a,b)=>a.t-b.t).slice(-8).map(c=>`<p class="${c.me?'me':c.sys?'sys':c.bot?'bot':''}"><b>${esc(c.n)}:</b> ${esc(c.x)}</p>`).join('')||'<p class="sys">Say hi to other builders!</p>';m.scrollTop=m.scrollHeight}
 async function bSendChat(txt){txt=txt.replace(/\s+/g,' ').trim().slice(0,140);if(!txt)return;if(txt[0]==='/')return bCmd(txt);const low=txt.toLowerCase().replace(/[^a-z]/g,'');if(BADW.some(b=>low.includes(b)))return toast('Please keep chat friendly.');
   if(!BL.net||LB.ro){BL.botChat.push({n:S.uname||'You',x:txt,t:Date.now(),me:true});bChatDraw();bBotHear(txt);return}bBotHear(txt);
   const now=Date.now();if(now-(BL.lastChat||0)<1500)return toast('Slow down a little!');BL.lastChat=now;BL.myChat=(BL.myChat||[]).concat({x:txt,t:now}).slice(-15);
-  try{await LB.db.collection('chat').doc(BL.uid).set({n:S.uname||'Player',m:BL.myChat})}catch(e){toast('Chat needs Contributor access.')}}
+  try{await LB.db.collection('chat').doc(BL.uid).set({n:S.uname||'Player',m:BL.myChat})}catch(e){toast('Message could not be sent. Check your connection and sign-in.')}}
 function bBind(){const cv=BL.cv;
   const pt=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*BL.dp,(e.clientY-r.top)*BL.dp]};
   cv.onpointermove=e=>{if(BL.fp){if(e.pointerType==='mouse'){if(BL.locked||e.buttons)bLook(e.movementX||0,e.movementY||0)}else if(BL.drag){if(BL.drag[3]==='move'){const dx=e.clientX-BL.drag[0],dy=e.clientY-BL.drag[1];BL.touchMove=Math.hypot(dx,dy)>12?[dx,dy]:null}else{bLook((e.clientX-BL.drag[4])*1.6,(e.clientY-BL.drag[5])*1.6);BL.drag[4]=e.clientX;BL.drag[5]=e.clientY;if(Math.hypot(e.clientX-BL.drag[0],e.clientY-BL.drag[1])>10)BL.drag[6]=1}}return}
@@ -1403,10 +1424,29 @@ const BAHBOT=[['PixelPanda 🤖','gem',2,70],['NovaBuilds 🤖','helm_i',1,45],[
 function bAhInit(){BL.ah={};BAHBOT.forEach(([sn,id,n,p],i)=>{const I=bInfo(id);BL.ah['bot'+i]={lid:'bot'+i,s:'bot',sn,id:bN(id),n,p,d:I.dur||null,t:Date.now()-i*6e4,bot:1}});(S.blAh||[]).forEach(l=>{if(l&&bValidId(l.id))BL.ah[l.lid]={...l,s:'me'}})}
 async function onlineMarket(args={}){
   if(LB.pending||LB.ro)return toast('Trading unavailable.');
-  const panel=bPanel('<p>Checking auction house…</p>');
-  const data=await market(args);
-  if(panel.hidden||panel!==$('bPanel')||!panel.textContent.includes('Checking auction house'))return;
-  if(!data)return bPanel('<p>Reopen the auction house to refresh your balance and listings.</p>');
+  const progress={list:'Listing items…',buy:'Buying items…',cancel:'Returning items…'};
+  const panel=bPanel(`<p role="status">${progress[args.action]||'Checking auction house…'}</p>`);
+  const status=panel.querySelector('[role=status]');
+  let message='Could not confirm the transaction. Refresh your balance and listings before trying again.';
+  const data=await market(args,error=>{
+    const reasons={
+      'Check inventory':'Your stock changed or the amount exceeds your available items.',
+      'Listing limit':'You already have five listings. Take one back before listing more.',
+      'Insufficient funds':'You do not have enough market coins.',
+      'Invalid owner':'You cannot buy your own listing or cancel someone else’s.',
+      'Sign in required':'Sign in to trade.'
+    };
+    if(error?.code==='P0002')message='This listing has already sold or been withdrawn.';
+    else if(error?.code==='42501'||error?.code==='PGRST301')message='Sign in again to trade.';
+    else if(Object.hasOwn(reasons,error?.message))message=reasons[error.message];
+    else if(!args.action)message='Could not load your account. Check your connection and refresh.'
+  });
+  if(panel.hidden||panel!==$('bPanel')||!panel.contains(status))return;
+  if(!data){
+    const failure=bPanel(`<p role="alert">${esc(message)}</p><button class="bbtn" id="marketRefresh">Refresh</button>`);
+    failure.querySelector('#marketRefresh').onclick=()=>onlineMarket();
+    return
+  }
   const rows=data.listings.map(l=>{
     const mine=l.seller===data.uid;
     return `<div class="srow"><span>${esc(blName(l.item))} ×${l.qty}</span><b>${l.price} coins</b>
@@ -1424,9 +1464,18 @@ async function onlineMarket(args={}){
     <button class="bbtn" id="marketRefresh">Refresh</button>${rows.join('')||'<p>No listings yet.</p>'}`);
   $('marketRefresh').onclick=()=>onlineMarket();
   p.querySelectorAll('[data-lid]').forEach(b=>b.onclick=()=>onlineMarket({action:b.dataset.action,listing:b.dataset.lid}));
-  p.querySelector('form')?.addEventListener('submit',e=>{
+  const form=p.querySelector('form');
+  if(!form)return;
+  const {product,amount,cost}=form.elements;
+  function syncAmount(){
+    amount.max=String(Math.min(64,data.stock[product.value]));
+    if(amount.valueAsNumber>Number(amount.max))amount.value=amount.max
+  }
+  product.onchange=syncAmount;
+  syncAmount();
+  form.addEventListener('submit',e=>{
     e.preventDefault();
-    const {product,amount,cost}=e.target.elements;
+    if(!form.reportValidity()||amount.valueAsNumber>data.stock[product.value])return;
     onlineMarket({action:'list',product:product.value,amount:+amount.value,cost:+cost.value,expected:data.version})
   })
 }

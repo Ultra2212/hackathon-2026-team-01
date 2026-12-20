@@ -1,4 +1,5 @@
-import { equationNotice } from "../src/core/problems";
+import { hashNum, seal } from "../src/core/seal";
+import { equationNotice, problemFromText } from "../src/core/problems";
 import { expect, it } from "vitest";
 import { canonEquation, parseTokens, tokenize } from "../src/core/expr";
 const parse = (s: string) => parseTokens(tokenize(s, null))!;
@@ -27,4 +28,19 @@ it("preserves tiny coefficients while allowing cancellation of decimal roundoff"
   expect(equationNotice("x+0.0000000000001=x")).toMatch(/no real/);
   expect(equationNotice("0.0000000000001x^2=0")).toContain("x = 0");
   expect(equationNotice("0.1x+0.2x=0.3x")).toMatch(/infinitely many/);
+});
+
+it("keeps small nonzero values in displayed work and grading", () => {
+  expect(problemFromText("0.00123x = 1")?.statement).toContain("0.00123x");
+  const p = problemFromText("0.00001x = 1")!;
+  expect(p.statement).toContain("0.00001x");
+  expect(p.steps.at(-1)?.phrase).toBe("Divide both sides by 0.00001");
+  expect(p.answerText).toBe("x = 100000");
+  const tiny = problemFromText("x+0.0000000000001=0")!;
+  expect(tiny.answerText).toContain("0.0000000000001");
+  const { key } = seal(tiny);
+  expect(key.answers).toContain(hashNum(key.salt, -1e-13));
+  expect(key.answers).not.toContain(hashNum(key.salt, 0));
+  expect(problemFromText("x^2-1.00000000001=0")).toBeNull();
+  expect(problemFromText("0.1x+0.2x=0.3x+1")).toBeNull();
 });

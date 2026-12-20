@@ -4,6 +4,10 @@ Apply all migrations in filename order to the same Supabase project. If the firs
 
 Set the build variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in GitHub repository variables or the local Vite environment. Use the public project URL and publishable key only. Never ship a service role key. Enable email magic links in Supabase Auth, allow the exact deployed playground URL ending in `/playground/` as a redirect and provision accounts before sign-in. The email link must open in the same browser for PKCE. Rebuild after changing variables.
 
+If a malformed cloud variable overrides a valid publishable key, Vite can use the key from an ignored kreationale/.env.local file when the project URLs match. Set the correct variable in the deployment environment as well. The local file is excluded from Git.
+
+Signed-in Blocklands players share block edits, positions, chat and hits through Supabase Realtime on public.docs. The first migration adds that table to supabase_realtime. Confirm that two signed-in browsers show each other online, exchange chat messages and see each other's block edits. Solo edits stay local.
+
 Without those variables the static site supports local practice. Hosts may also inject an authenticated client as window.playgroundSupabase before loading app.js. Sign out and reload when switching users. Solo progress remains on the device.
 
 The playground_market RPC returns the signed-in account, listings and ranking rows. It uses PostgreSQL row locks and immutable listing IDs. A purchase debits and credits accounts directly. A lost response can be reconciled by reopening the auction house. Listing requests use the account version to prevent stale retries. Direct writes to market tables are disabled.

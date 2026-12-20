@@ -3,7 +3,7 @@
  * every step, so the tutor has a hint ladder and KreGuard has a key to seal.
  */
 import {
-  canonNum, evalConst, evalPoly, fmt, parseTokens, reduceOnce, show, solve, toFraction, tokenize,
+  canonNum, roundDecimal, evalConst, evalPoly, fmt, parseTokens, reduceOnce, show, solve, toFraction, tokenize,
   type Node, type Tok,
 } from "./expr";
 import { extract } from "./extract";
@@ -12,7 +12,7 @@ import { normalizeText } from "./text";
 import type { Family, Op, Problem, Step, StepHints, Twin } from "./types";
 
 const MINUS = "\u2212";
-const r9 = (x: number) => Math.round(x * 1e9) / 1e9;
+const r9 = roundDecimal;
 
 function parseMath(text: string): { nodes: Node[]; variable: string | null } | null {
   const toks = tokenize(normalizeText(text), null);
@@ -120,7 +120,8 @@ export function buildLinear(equation: string, opts: BuildOptions = {}): Problem 
   let b1 = pl.c[0];
   let a2 = pr.c[1];
   let b2 = pr.c[0];
-  if (a1 === a2) return null;
+  const roots = solve(pl, pr);
+  if (roots === "all" || !roots.length) return null;
 
   const statement = `Solve ${show(l)} = ${show(r)}.`;
   const equationNow = () => `${linSide(a1, b1, v)} = ${linSide(a2, b2, v)}`;
@@ -208,10 +209,10 @@ export function buildQuadratic(equation: string, opts: BuildOptions = {}): Probl
   const pl = evalPoly(l);
   const pr = evalPoly(r);
   if (!pl || !pr) return null;
-  const lead = r9(pl.c[2] - pr.c[2]);
+  const lead = pl.c[2] - pr.c[2];
   if (Math.abs(lead) !== 1) return null;
-  const b = r9((pl.c[1] - pr.c[1]) / lead);
-  const c = r9((pl.c[0] - pr.c[0]) / lead);
+  const b = (pl.c[1] - pr.c[1]) / lead;
+  const c = (pl.c[0] - pr.c[0]) / lead;
   if (!Number.isInteger(b) || !Number.isInteger(c)) return null;
   const solutions = solve(pl, pr);
   if (solutions === "all") return null;

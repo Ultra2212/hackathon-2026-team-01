@@ -288,9 +288,14 @@ export function solve(l: Poly, r: Poly): number[] | "all" {
   return c0 === 0 ? "all" : [];
 }
 
+// Avoid rounding a small coefficient or root to zero before solving or grading.
+export function roundDecimal(v: number): number {
+  return Math.abs(v) < 0.001 ? Number(v.toPrecision(14)) : Math.round(v * 1e9) / 1e9;
+}
+
 export function canonNum(v: number): string {
   if (!Number.isFinite(v)) return "nan";
-  const r = Math.round(v * 1e9) / 1e9;
+  const r = roundDecimal(v);
   return r === 0 ? "0" : String(r);
 }
 
@@ -353,14 +358,18 @@ const MINUS = "\u2212";
 const TIMES = "\u00D7";
 
 export function fmt(v: number): string {
-  const r = Math.round(v * 1e9) / 1e9;
+  const r = roundDecimal(v);
   const abs = Math.abs(r);
   let body: string;
-  if (Number.isInteger(abs)) body = String(abs);
+  if (abs > 0 && abs < 0.001) {
+    // Keep the displayed form parseable by the tutor (no exponent notation).
+    const [digits, exponent] = String(abs).split("e-");
+    body = exponent ? "0." + "0".repeat(Number(exponent) - 1) + digits.replace(".", "") : digits;
+  } else if (Number.isInteger(abs)) body = String(abs);
   else {
     const frac = toFraction(abs, 12);
     const short = Number(abs.toFixed(3)) === abs;
-    body = frac && !short ? `${frac[0]}/${frac[1]}` : String(Number(abs.toFixed(4)));
+    body = frac && !short ? `${frac[0]}/${frac[1]}` : String(abs);
   }
   return r < 0 ? `${MINUS}${body}` : body;
 }

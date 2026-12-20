@@ -22,6 +22,7 @@ function acceptedValues(v: number): number[] {
   const out = [v];
   for (let places = 2; places <= 4; places++) {
     const rounded = Number(v.toFixed(places));
+    if (rounded === 0 && v !== 0) continue;
     if (!out.some((x) => canonNum(x) === canonNum(rounded))) out.push(rounded);
   }
   return out;

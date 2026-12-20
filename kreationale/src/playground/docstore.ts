@@ -12,7 +12,8 @@ export interface DocBackend {
   read(collection: string, id: string): Promise<DocRow | null>;
   write(collection: string, id: string, data: DocData): Promise<void>;
   remove(collection: string, id: string): Promise<void>;
-  watch(collection: string, onChange: (change: DocChange) => void, onError: (error: unknown) => void): () => void;
+  waitForSubscription?: boolean;
+  watch(collection: string, onChange: (change: DocChange) => void, onError: (error: unknown) => void, onReady?: () => void): () => void;
 }
 
 export interface DocSnapshot {
@@ -71,10 +72,13 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
       };
 
       // Refill from the backend after a deletion, keeping at most cap rows.
+      let generation = 0;
       const load = () => {
+        if (!open) return;
+        const current = ++generation;
         early ??= [];
         backend.list(name, cap).then((listed) => {
-          if (!open) return;
+          if (!open || current !== generation) return;
           rows.clear();
           for (const row of listed) apply({ kind: "put", row });
           const wasFull = rows.size === cap;
@@ -82,7 +86,11 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
           early = null;
           if (wasFull && rows.size !== cap) load();
           else emit();
-        }, report);
+        }, (error) => {
+          if (!open || current !== generation) return;
+          early = null;
+          report(error);
+        });
       };
 
       const stop = backend.watch(
@@ -100,9 +108,10 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
           emit();
         },
         report,
+        load,
       );
 
-      load();
+      if (!backend.waitForSubscription) load();
 
       return () => {
         open = false;

@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 
+import { connectWorld } from "./world";
+
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const form = document.querySelector<HTMLFormElement>("#marketAuth");
@@ -16,7 +18,7 @@ async function connect(form: HTMLFormElement) {
     input.closest("label")!.hidden = true;
     button.textContent = "Sign out of market";
     Object.assign(window, { playgroundSupabase: client });
-    window.dispatchEvent(new Event("market-ready"));
+    window.dispatchEvent(new CustomEvent("market-ready", { detail: { db: connectWorld(client), uid: session.user.id } }));
   }
   client.auth.onAuthStateChange((_event, current) => {
     if (session?.user.id !== current?.user.id) location.reload();
