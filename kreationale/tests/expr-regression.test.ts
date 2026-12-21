@@ -44,3 +44,18 @@ it("keeps small nonzero values in displayed work and grading", () => {
   expect(problemFromText("x^2-1.00000000001=0")).toBeNull();
   expect(problemFromText("0.1x+0.2x=0.3x+1")).toBeNull();
 });
+
+it.each([
+  ["x + 0.3 = 0.30001", "0.00001"],
+  ["x + 0.3 = 0.1 + 0.2", "0"],
+  ["0.0001x + 1 = 1.0000000001", "0.000001"],
+  ["0.00001x + 0.3 = 0.3000000001", "0.00001"],
+])("preserves the equation and grades the exact decimal answer for %s", async (input, answer) => {
+  const { openSession, takeTurn } = await import("../src/core/tutor");
+  const problem = problemFromText(input)!;
+  expect(problem.statement).toBe(`Solve ${input}.`);
+  expect(problem.answerText).toBe(`x = ${answer}`);
+  const session = openSession(problem);
+  await takeTurn(session, problem.answerText, "nudge");
+  expect(session.solved).toBe(true);
+});

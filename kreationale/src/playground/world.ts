@@ -59,5 +59,14 @@ export function worldBackend(client: SupabaseClient): DocBackend {
 }
 
 export function connectWorld(client: SupabaseClient) {
-  return createDocStore(worldBackend(client));
+  return {
+    ...createDocStore(worldBackend(client)),
+    // One PostgREST statement removes a mined block and any decoration
+    // supported by it, so either both changes persist or neither does.
+    async writeBlocks(changes: DocRow[]) {
+      const rows = changes.map(({ id, data }) => ({ collection: "blocks", id, data }));
+      const { error } = await client.from("docs").upsert(rows, { onConflict: "collection,id" });
+      if (error) throw error;
+    },
+  };
 }

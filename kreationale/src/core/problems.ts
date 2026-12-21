@@ -1,9 +1,10 @@
+import Decimal from "decimal.js";
 /**
  * Problem builders. Each one solves a problem by a fixed strategy and records
  * every step, so the tutor has a hint ladder and KreGuard has a key to seal.
  */
 import {
-  canonNum, roundDecimal, evalConst, evalPoly, fmt, parseTokens, reduceOnce, show, solve, toFraction, tokenize,
+  canonNum, decimalDifference, roundDecimal, evalConst, evalPoly, fmt, parseTokens, reduceOnce, show, solve, toFraction, tokenize,
   type Node, type Tok,
 } from "./expr";
 import { extract } from "./extract";
@@ -134,10 +135,10 @@ export function buildLinear(equation: string, opts: BuildOptions = {}): Problem 
     const fromLeft = a1 < a2;
     const k = fromLeft ? a1 : a2;
     if (fromLeft) {
-      a2 = r9(a2 - a1);
+      a2 = decimalDifference(a2, a1);
       a1 = 0;
     } else {
-      a1 = r9(a1 - a2);
+      a1 = decimalDifference(a1, a2);
       a2 = 0;
     }
     const op: Op = k > 0 ? "subtract_var" : "add_var";
@@ -158,7 +159,7 @@ export function buildLinear(equation: string, opts: BuildOptions = {}): Problem 
   if (B !== 0) {
     const k = Math.abs(B);
     const op: Op = B > 0 ? "subtract" : "add";
-    C = r9(C - B);
+    C = decimalDifference(C, B);
     B = 0;
     sync();
     const phrase = op === "subtract" ? `Subtract ${fmt(k)} from both sides` : `Add ${fmt(k)} to both sides`;
@@ -169,7 +170,7 @@ export function buildLinear(equation: string, opts: BuildOptions = {}): Problem 
     const unit = !!frac && frac[0] === 1 && frac[1] > 1;
     const op: Op = unit || A === -1 ? "multiply" : "divide";
     const k = unit ? (A < 0 ? -frac![1] : frac![1]) : A;
-    C = op === "multiply" ? r9(C * k) : r9(C / A);
+    C = (op === "multiply" ? new Decimal(C).times(k) : new Decimal(C).div(A)).toNumber();
     A = 1;
     sync();
     const phrase = op === "divide" ? `Divide both sides by ${fmt(k)}` : `Multiply both sides by ${fmt(k)}`;

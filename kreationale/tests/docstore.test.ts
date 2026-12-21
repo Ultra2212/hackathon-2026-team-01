@@ -109,8 +109,9 @@ describe("playground document store", () => {
     backend.list = () => Promise.reject(new Error("offline"));
     const next = vi.fn();
     const fail = vi.fn();
-    createDocStore(backend).collection("players").onSnapshot(next, fail);
+    const stop = createDocStore(backend).collection("players").onSnapshot(next, fail);
     await settle();
+    stop();
     expect(next).not.toHaveBeenCalled();
     expect(fail).toHaveBeenCalledWith(expect.objectContaining({ message: "offline" }));
   });
@@ -153,4 +154,30 @@ describe("playground document store", () => {
     expect(seen.map(view)).toEqual([{ a: {} }, { b: { pts: 3 } }]);
     stop();
   });
+});
+
+it("retries a failed snapshot without emitting a partial world and cancels on stop", async () => {
+  vi.useFakeTimers();
+  try {
+    const { backend, push } = memoryBackend({ blocks: { existing: { b: 1 } } });
+    const list = vi.spyOn(backend, "list").mockRejectedValueOnce(new Error("offline"));
+    const snapshots: QuerySnapshot[] = [];
+    const blocks = createDocStore(backend).collection("blocks");
+    const stop = blocks.onSnapshot(s => snapshots.push(s));
+    push("blocks", { kind: "put", row: { id: "early", data: { b: 2 } } });
+    await vi.advanceTimersByTimeAsync(100);
+    push("blocks", { kind: "put", row: { id: "later", data: { b: 3 } } });
+    expect(snapshots).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(snapshots.map(view)).toEqual([{ existing: { b: 1 }, early: { b: 2 }, later: { b: 3 } }]);
+    stop();
+    list.mockRejectedValueOnce(new Error("offline"));
+    const cancel = blocks.onSnapshot(vi.fn());
+    await vi.advanceTimersByTimeAsync(1);
+    cancel();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(list).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });

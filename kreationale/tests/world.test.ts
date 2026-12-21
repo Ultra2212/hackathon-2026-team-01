@@ -60,3 +60,14 @@ it("subscribes before reading, merges early changes and resyncs after reconnect"
   stop();
   expect(remove).toHaveBeenCalledWith(channel);
 });
+
+it("writes a mined block and its decoration in one request", async () => {
+  const { client, requests } = fixture();
+  const changes = [
+    { id: "v2_1_2_3", data: { b: 0 } },
+    { id: "v2_1_3_3", data: { b: 0 } },
+  ];
+  await connectWorld(client).writeBlocks(changes);
+  expect(requests).toHaveLength(1);
+  expect(await requests[0].json()).toEqual(changes.map(row => ({ collection: "blocks", ...row })));
+});

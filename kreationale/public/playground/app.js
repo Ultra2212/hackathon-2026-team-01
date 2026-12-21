@@ -1130,16 +1130,52 @@ function bNet(){const db=LB.db,uid=LB.uid;if(!db||!uid||BL.net)return;BL.net=tru
   });
   try{watch('blocks',s=>{s.docs.forEach(d=>{if(!d.exists)return;if(!d.id.startsWith('v2_'))return;const v=d.data(),k=d.id.slice(3),[x,y,z]=k.split('_').map(Number);if(![x,y,z].every(Number.isInteger)||typeof v.b!=='number'||!BT[v.b]&&v.b!==0)return;if(x<0||y<0||z<1||x>=BW||y>=BD||z>=BH)return;BL.W[bIdx(x,y,z)]=v.b;BL.edits[k]=v.b});BL.dirty=true});
     watch('pos',s=>{const active=new Set(s.docs.map(d=>d.id));for(const id in BL.others)if(!active.has(id))delete BL.others[id];s.docs.forEach(d=>{if(!d.exists||d.id===uid)return;const v=d.data();if(![v.x,v.y,v.z].every(Number.isFinite))return;const o=BL.others[d.id]||(BL.others[d.id]={rx:v.x,ry:v.y,rz:v.z});Object.assign(o,{x:v.x,y:v.y,z:v.z,f:v.f,yw:typeof v.yw==='number'?v.yw:null,n:String(v.n||'Player').slice(0,16),c:BCOL.includes(v.c)?v.c:'#3d8bea',t:v.t||0});const ar=String(v.ar||'0000').slice(0,4).split('').map(c=>'igc'.includes(c)?c:0);if(!o.L||o.L.c!==o.c||o.L.ar.join()!==ar.join())o.L={...bLookOf(o.c,o.n),ar}})});
-    watch('hits',s=>{s.docs.forEach(d=>{if(!d.exists||d.id===uid)return;const v=d.data();if(v.to!==uid||typeof v.t!=='number')return;if(v.t<=(BL.hitSeen[d.id]||BL.tJoin)||Date.now()-v.t>8000)return;BL.hitSeen[d.id]=v.t;const dm=Math.max(1,Math.min(8,+v.dmg||1));bHurt(dm,'player',String(v.n||'A player').slice(0,16));if(Number.isFinite(+v.kx)&&Number.isFinite(+v.ky))bKnock(Math.max(-1,Math.min(1,+v.kx)),Math.max(-1,Math.min(1,+v.ky)))})});
+    watch('hits',s=>s.docs.forEach(d=>{if(d.exists&&d.id!==uid)bReceiveHit(d.id,d.data())}));
     watch('chat',s=>{const all=[];s.docs.forEach(d=>{if(!d.exists)return;const v=d.data();(Array.isArray(v.m)?v.m:[]).forEach(m=>{if(m&&typeof m.x==='string')all.push({n:String(v.n||'Player').slice(0,16),x:m.x.slice(0,140),t:+m.t||0,me:d.id===uid})})});all.sort((a,b)=>a.t-b.t);BL.chat=all.slice(-40);bChatDraw()})}catch{toast('Could not connect to the shared world. Reload to retry.')}}
-async function bEdit(x,y,z,b){BL.W[bIdx(x,y,z)]=b;const k=`${x}_${y}_${z}`;BL.edits[k]=b;BL.dirty=true;if(BL.net&&!LB.ro){try{await LB.db.collection('blocks').doc('v2_'+k).set({b,t:Date.now()})}catch(e){if(!BL.warned){BL.warned=true;toast('Block edit was not shared. Check your connection and sign-in.')}}}else if(!BL.net)bSave()}
+function bReceiveHit(id,v){
+  if(v.to!==BL.uid||!Number.isFinite(v.t)||v.t<=Math.max(BL.tJoin,BL.hitSeen[id]||0))return;
+  BL.hitSeen[id]=v.t;
+  if(location.hash!=='#blocks'||document.hidden||Date.now()-v.t>8000)return;
+  bHurt(Math.max(1,Math.min(8,+v.dmg||1)),'player',String(v.n||'A player').slice(0,16));
+  if(Number.isFinite(+v.kx)&&Number.isFinite(+v.ky))bKnock(Math.max(-1,Math.min(1,+v.kx)),Math.max(-1,Math.min(1,+v.ky)))
+}
+document.addEventListener('visibilitychange',()=>{if(BL&&!document.hidden)BL.tJoin=Date.now()});
+
+// Commit local costs and drops only after the server confirms the edit.
+// Keep the held stack available but prevent overlapping inventory actions.
+async function bEdit(changes,cost,commit){
+  if(BL.editPending)return;
+  if(BL.net&&(LB.ro||BL.syncing.has('blocks')))return toast('Wait for shared building access and world sync.');
+  BL.editPending=true;
+  try{
+    if(BL.net){
+      const rows=changes.map(([x,y,z,b])=>({id:`v2_${x}_${y}_${z}`,data:{b,t:Date.now()}}));
+      try{
+        if(LB.db.writeBlocks)await LB.db.writeBlocks(rows);
+        else for(const row of rows)await LB.db.collection('blocks').doc(row.id).set(row.data)
+      }catch{
+        BL.mdown=false;
+        toast('Could not confirm the block edit. Check the world before retrying.');
+        return
+      }
+    }
+    for(const [x,y,z,b] of changes){
+      BL.W[bIdx(x,y,z)]=b;
+      BL.edits[`${x}_${y}_${z}`]=b
+    }
+    BL.dirty=true;
+    BL.en=Math.max(0,BL.en-cost);
+    commit();
+    bSave();bHud();sfx('click')
+  }finally{BL.editPending=false}
+}
 function bPush(){if(!BL.net||LB.ro)return;const p=BL.p,now=Date.now(),yw=+(BL.fp?BL.yaw:(BL.myYaw||0)).toFixed(1),sig=[p.x.toFixed(1),p.y.toFixed(1),p.z.toFixed(1),yw].join();if(sig===BL.lastSent&&now-BL.lastPos<10000)return;if(now-BL.lastPos<600)return;BL.lastPos=now;BL.lastSent=sig;
   LB.db.collection('pos').doc(BL.uid).set({x:+p.x.toFixed(2),y:+p.y.toFixed(2),z:+p.z.toFixed(2),f:p.f,yw,ar:(BL.myL.ar||[]).map(c=>c||0).join(''),n:S.uname||'Player',c:BL.col,t:now}).catch(()=>{})}
 /* --- inventory --- */
 function bSpend(n,what){if(BL.en<n){bNoEnergy(what);return false}BL.en=Math.max(0,BL.en-n);bHud();return true}
 function bNoEnergy(what){const now=Date.now();if(now-(BL.nw||0)<2500)return;BL.nw=now;toast(`Not enough energy to ${what}. Solve math problems to recharge ⚡`);const r=$('bRecharge');if(r){r.classList.remove('pulse');void r.offsetWidth;r.classList.add('pulse')}}
 /* --- view --- */
-function vBlocks(){ctxW=null;document.documentElement.dataset.style='teen';const v=$('v-blocks');bInit();
+function vBlocks(){ctxW=null;document.documentElement.dataset.style='teen';const v=$('v-blocks');bInit();BL.tJoin=Date.now();
   v.innerHTML=`<div class="gswitch"><button data-gs="ocean">🐬 Ocean Quest <small>ages 5 to 14</small></button><button class="on">⛏ Blocklands <small>Algebra 1 and up · multiplayer</small></button></div>
   <div class="bl${BL.fp?' fp':''}" id="blw"><canvas id="blc" tabindex="0" aria-label="Blocklands world. Use W A S D to move, click to mine, right-click to build."></canvas>
    <div class="bhud tl"><div class="ben" title="Energy is your health too: hits, running and actions use it"><b>⚡</b><div class="benbar"><i id="bEnBar"></i></div><span id="bEnTxt"></span></div><button class="bbtn rech" id="bRecharge">⚡ Recharge with math</button></div>
@@ -1172,7 +1208,7 @@ function bBind(){const cv=BL.cv;
     BL.mouse=pt(e);if(e.pointerType!=='mouse'){BL.drag=[e.clientX,e.clientY,Date.now()];return}if(e.button===2)bPlace();else{BL.mdown=true;bAttack()||null}};
   cv.onpointerup=e=>{BL.mdown=false;BL.mine=null;if(BL.drag){const tap=Date.now()-BL.drag[2]<300&&!BL.touchMove&&!BL.drag[6];BL.drag=null;BL.touchMove=null;if(tap){BL.mouse=pt(e);if(BL.tmode==='build')bPlace();else if(!bAttack()){BL.tapMine=Date.now()+1500;BL.mdown=true;setTimeout(()=>{if(BL.tapMine&&Date.now()>=BL.tapMine-20){BL.mdown=false;BL.tapMine=0}},1500)}}}};
   cv.onpointerleave=()=>{BL.mdown=false;BL.mine=null};cv.oncontextmenu=e=>e.preventDefault();
-  cv.onkeydown=e=>{const k=e.key.toLowerCase();if(BL.ko){if(k!=='tab')e.preventDefault();return}if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright',' ','shift'].includes(k)){e.preventDefault();BL.keys[k]=true}if(/^[1-9]$/.test(k)){BL.sel=+k-1;bHud()}if(k==='e')bInvOpen('inv');if(k==='c')bInvOpen('craft');if(k==='f'){const h=BL.sl[BL.sel];BL.sl[BL.sel]=BL.off;BL.off=h;bHud();bSave()}if(k==='/'){e.preventDefault();const ci=$('bChatI');ci.value='/';ci.focus()}if(k==='t'||k==='enter'){e.preventDefault();$('bChatI').focus()}if(k==='r')bRecharge();if(k==='v')bView()};
+  cv.onkeydown=e=>{const k=e.key.toLowerCase();if(BL.ko){if(k!=='tab')e.preventDefault();return}if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright',' ','shift'].includes(k)){e.preventDefault();BL.keys[k]=true}if(/^[1-9]$/.test(k)){BL.sel=+k-1;bHud()}if(k==='e')bInvOpen('inv');if(k==='c')bInvOpen('craft');if(k==='f'&&!BL.editPending){const h=BL.sl[BL.sel];BL.sl[BL.sel]=BL.off;BL.off=h;bHud();bSave()}if(k==='/'){e.preventDefault();const ci=$('bChatI');ci.value='/';ci.focus()}if(k==='t'||k==='enter'){e.preventDefault();$('bChatI').focus()}if(k==='r')bRecharge();if(k==='v')bView()};
   cv.onwheel=e=>{e.preventDefault();BL.sel=(BL.sel+(e.deltaY>0?1:8))%9;bHud()};
   if(!BL.plc){BL.plc=1;document.addEventListener('pointerlockchange',()=>{BL.locked=!!BL.cv&&document.pointerLockElement===BL.cv})}
   $('bView').onclick=bView;
@@ -1198,23 +1234,40 @@ function bPick(){if(BL.fp)return bPickFP();if(!BL.mouse)return null;const[mx,my]
     if(!prev||prev[0]!==x||prev[1]!==y||prev[2]!==zz)prev=[x,y,zz];X-=.04;Y-=.04;z-=.04}return null}
 function bCut(x,y,z){const P=BL.p,pz=Math.floor(P.z+.01),d=(x+y)-(Math.floor(P.x)+Math.floor(P.y));return z>=pz+2&&d>=-1&&d<=18&&Math.abs((x-y)-(Math.floor(P.x)-Math.floor(P.y)))<=Math.max(3,d*.7)}
 function bReach(t){const p=BL.p;return Math.hypot(t.x+.5-p.x,t.y+.5-p.y,(t.z+.5-p.z)*.7)<=5.5}
-function bAttack(){if(BL.ko)return true;if(!BL.fp&&!BL.mouse)return false;for(const m of BL.mobs){const h=bMobH(m);if(BL.fp?bAimAtH(m,h*.55):bIsoAim(m,Math.max(12,h*16)))return bHitMob(m)}return bPvp()}
-function bPlace(){if(BL.ko)return;const vv=bVillAt();if(vv)return bTrade(vv);const h=bHeld();if(!h)return;const I=bInfo(h.id);
+function bAttack(){if(BL.ko||BL.editPending)return true;if(!BL.fp&&!BL.mouse)return false;for(const m of BL.mobs){const h=bMobH(m);if(BL.fp?bAimAtH(m,h*.55):bIsoAim(m,Math.max(12,h*16)))return bHitMob(m)}return bPvp()}
+function bPlace(){if(BL.ko||BL.editPending||BL.pmode)return;const vv=bVillAt();if(vv)return bTrade(vv);const h=bHeld();if(!h)return;const I=bInfo(h.id);
   if(I.kind==='armor'){const old=BL.arm[I.slot];BL.arm[I.slot]=h;BL.sl[BL.sel]=old;bArmLook();sfx('coin');toast(`You put on the ${blName(h.id).toLowerCase()}.`);bHud();return bSave()}
   if(I.kind==='food'){if(BL.en>=100)return toast('Your energy is already full.');h.n--;if(h.n<=0)BL.sl[BL.sel]=null;BL.en=Math.min(100,BL.en+I.en);toast(`+${I.en} energy ⚡`);sfx('right');bHud();return bSave()}
   if(I.kind!=='block')return;const id=h.id,t=bPick();if(!t||!bReach(t))return;
   if(BT[t.b].deco)return;const X=t.px,Y=t.py,z=t.pz;if(z>=BH||z<1||X<0||Y<0||X>=BW||Y>=BD)return;const cb=bGet(X,Y,z);if(cb&&!BT[cb].liquid)return;if(BT[id].deco&&!bSolid(bGet(X,Y,z-1)))return toast('Put that on top of a solid block.');
   const p=BL.p;if(bSolid(id)&&X<p.x+BPR&&X+1>p.x-BPR&&Y<p.y+BPR&&Y+1>p.y-BPR&&z<p.z+BPH&&z+1>p.z)return;
-  if(!bSpend(1,'build'))return;h.n--;if(h.n<=0)BL.sl[BL.sel]=null;bHud();bEdit(X,Y,z,id);sfx('click');bSave()}
+  if(BL.en<1)return bNoEnergy('build');
+  const slot=BL.sel;
+  return bEdit([[X,Y,z,id]],1,()=>{if(--h.n<=0)BL.sl[slot]=null})
+}
 const BPICKB=new Set([3,4,10,11,12,13,15,16,19,20,24]),BAXEB=new Set([5,6,7,22,27]),BSHOVB=new Set([1,2,8,25,26,29,28]);
-function bMineStep(dt){if(!BL.mdown||BL.ko){BL.mine=null;return}const t=bPick();if(!t||!bReach(t)||t.b===14){BL.mine=null;return}const B=BT[t.b];
+function bMineStep(dt){if(!BL.mdown||BL.ko||BL.editPending||BL.pmode){BL.mine=null;return}const t=bPick();if(!t||!bReach(t)||t.b===14){BL.mine=null;return}const B=BT[t.b];
   if(!BL.mine||BL.mine.x!==t.x||BL.mine.y!==t.y||BL.mine.z!==t.z)BL.mine={...t,p:0};
   const h=bHeld(),I=h&&bInfo(h.id),want=BPICKB.has(t.b)?'pick':BAXEB.has(t.b)?'axe':BSHOVB.has(t.b)?'shov':null,ptier=bTier('pick');
   if((B.tier||0)>ptier){if(!BL.mine.warned){BL.mine.warned=1;toast(B.tier===1?'Hold a pickaxe to mine that.':B.tier===2?'Hold a stone pickaxe or better for iron.':'Hold an iron pickaxe or better for that.')}return}
   const sp=(I&&I.tool&&I.kind===want?[1,2,4,6,9][I.tier]:want==='pick'?.35:1)*(1+.5*bEnLv(h,'eff'));BL.mine.p+=dt*sp/B.h;
-  if(BL.mine.p>=1){const cost=Math.min(5,Math.max(1,Math.ceil(B.h*1.5)));if(!bSpend(cost,'mine')){BL.mine.p=.99;return}const d=B.drop??t.b;bEdit(t.x,t.y,t.z,0);if(I&&I.tool)bWear(h);
-    if(t.b===6){if(Math.random()<.12)bAdd('apple')}else if(d!==0){bAdd(d);if(typeof d==='string'&&Math.random()<bEnLv(h,'luck')*.33){bAdd(d);toast('Lucky! Extra '+blName(d).toLowerCase())}}sfx('click');BL.mine=null;bSave();
-    const ab=bGet(t.x,t.y,t.z+1);if(ab&&BT[ab].deco){bEdit(t.x,t.y,t.z+1,0);bAdd(ab)}}}
+  if(BL.mine.p<1)return;
+  const cost=Math.min(5,Math.max(1,Math.ceil(B.h*1.5)));
+  if(BL.en<cost){BL.mine.p=.99;return bNoEnergy('mine')}
+  BL.mine=null;
+  const changes=[[t.x,t.y,t.z,0]],above=bGet(t.x,t.y,t.z+1);
+  if(above&&BT[above].deco)changes.push([t.x,t.y,t.z+1,0]);
+  return bEdit(changes,cost,()=>{
+    if(I&&I.tool)bWear(h);
+    const d=B.drop??t.b;
+    if(t.b===6){if(Math.random()<.12)bAdd('apple')}
+    else if(d!==0){
+      bAdd(d);
+      if(typeof d==='string'&&Math.random()<bEnLv(h,'luck')*.33){bAdd(d);toast('Lucky! Extra '+blName(d).toLowerCase())}
+    }
+    if(changes.length>1)bAdd(above)
+  })
+}
 /* --- simulation --- */
 const bDay=()=>{const c=(Date.now()/1000)%480/480;return c};
 const bNight=()=>{const c=bDay();return c<.55?0:c<.62?(c-.55)/.07:c<.93?1:(1-c)/.07};
@@ -1276,7 +1329,7 @@ function bVills(dt){const p=BL.p;(BL.vill||[]).forEach(v=>{const dx=p.x-v.x,dy=p
 function bVillAt(){for(const v of BL.vill||[]){if(BL.fp?bAimAtH(v,1.2):bIsoAim(v,34))return v}return null}
 const bCostTxt=c=>Object.entries(c).map(([k,n])=>k==='c'?`🪙 ${n}`:`${n}× ${esc(blName(bN(k)))}`).join(' + ');
 const bCostIcons=c=>Object.entries(c).map(([k,n])=>k==='c'?`<span class="tcoin">🪙${n}</span>`:`<span class="tit"><img src="${bIcon(bN(k))}" alt="">${n>1?`<b>${n}</b>`:''}</span>`).join('');
-function bTrade(v){const T=BTRADE[v.prof],P=BPROF[v.prof];
+function bTrade(v){if(BL.editPending)return toast('Finishing block edit…');const T=BTRADE[v.prof],P=BPROF[v.prof];
   const rows=T.map((t,i)=>{const[cost,out,n=1]=t,ok=Object.entries(cost).every(([k,c])=>k==='c'?S.coins>=c:bHas(k,c));const outH=out==='repair'?`<span class="tit">🔧</span>`:typeof out==='object'?bCostIcons(out):`<span class="tit"><img src="${bIcon(bN(out))}" alt="">${n>1?`<b>${n}</b>`:''}</span>`;
     const outT=out==='repair'?'Repair the tool in your hand':typeof out==='object'?bCostTxt(out):`${n>1?n+'× ':''}${blName(bN(out))}`;
     return`<div class="trow${ok?'':' no'}"><div class="tgive">${bCostIcons(cost)}</div><span class="tarr">➜</span><div class="tget">${outH}</div><div class="tname"><b>${esc(outT)}</b><small>for ${esc(bCostTxt(cost))}</small></div><button class="btn sm" data-tr="${i}" ${ok?'':'disabled'}>Trade</button></div>`}).join('');
@@ -1389,7 +1442,7 @@ function bSlotClick(k,right,shift){if(k==='res'){const em=bEnchMatch();if(em){if
   else if(right){if(!bFits(k,c))return;if(!s){bSlotSet(k,{...c,n:1});c.n--}else if(s.id===c.id&&s.n<bMaxStack(s.id)){s.n++;c.n--}if(c.n<=0)BL.cur=null}
   else{if(!bFits(k,c))return;if(!s){bSlotSet(k,c);BL.cur=null}else if(s.id===c.id&&bMaxStack(s.id)>1){const a=Math.min(c.n,64-s.n);s.n+=a;c.n-=a;if(c.n<=0)BL.cur=null}else{bSlotSet(k,c);BL.cur=s}}
   bInvDraw()}
-function bInvOpen(mode){const p=bPanel('');p.classList.add('inv');BL.pmode=mode;BL.cgN=mode==='craft'?3:2;BL.cg=Array(BL.cgN*BL.cgN).fill(null);BL.book=BL.book||false;bInvDraw()}
+function bInvOpen(mode){if(BL.editPending)return toast('Finishing block edit…');const p=bPanel('');p.classList.add('inv');BL.pmode=mode;BL.cgN=mode==='craft'?3:2;BL.cg=Array(BL.cgN*BL.cgN).fill(null);BL.book=BL.book||false;bInvDraw()}
 function bInvReturn(){(BL.cg||[]).forEach(s=>s&&bAdd(s.id,s.n,s.d,s.en));BL.cg=null;if(BL.cur){bAdd(BL.cur.id,BL.cur.n,BL.cur.d,BL.cur.en);BL.cur=null}const cu=$('bCur');if(cu)cu.remove();BL.pmode=null}
 function bInvDraw(){const p=$('bPanel');if(!p||p.hidden||!BL.pmode)return;const N=BL.cgN,r=bGridMatch(),em=bEnchMatch(),out=r&&Object.entries(r[1])[0];
   const grid=`<div class="cg n${N}">${BL.cg.map((s,i)=>bSlotHtml(s,'cg:'+i)).join('')}</div><span class="carrow">➜<small>⚡2</small></span>${em?bSlotHtml(em.out,'res','res'):out?bSlotHtml({id:bN(out[0]),n:out[1]},'res','res'):'<button class="bslot res" data-k="res"></button>'}`;
@@ -1410,7 +1463,7 @@ function bInvDraw(){const p=$('bPanel');if(!p||p.hidden||!BL.pmode)return;const 
   p.onpointermove=e=>{BL.mxy=[e.clientX,e.clientY];const c2=$('bCur');if(c2){c2.style.left=e.clientX+'px';c2.style.top=e.clientY+'px'}};bHud()}
 /* ===== shop ===== */
 const BBUY=[[17,4,6],['bread',1,10],['apple',1,8],[7,16,10],[20,16,20],[15,8,12],['iron',1,20],['pick2',1,15],['sword2',1,15],[31,2,10]];
-function bShop(tab){tab=tab||'sell';const groups={};BL.sl.forEach((s,i)=>{if(!s)return;const v=bValue(s);if(v<=0)return;const g=groups[s.id+(s.d!=null?'#'+i:'')]||(groups[s.id+(s.d!=null?'#'+i:'')]={id:s.id,n:0,v:bValue({...s,n:1}),i,tool:s.d!=null});g.n+=s.n});
+function bShop(tab){if(BL.editPending)return toast('Finishing block edit…');tab=tab||'sell';const groups={};BL.sl.forEach((s,i)=>{if(!s)return;const v=bValue(s);if(v<=0)return;const g=groups[s.id+(s.d!=null?'#'+i:'')]||(groups[s.id+(s.d!=null?'#'+i:'')]={id:s.id,n:0,v:bValue({...s,n:1}),i,tool:s.d!=null});g.n+=s.n});
   const p=bPanel(`<h3>🪙 Trading post</h3><p class="mut">You have <b class="coinb">${S.coins} coins</b>. Coins are the same ones you spend in the site shop.</p><div class="btabs"><button data-t="sell" class="${tab==='sell'?'on':''}">Sell</button><button data-t="buy" class="${tab==='buy'?'on':''}">Buy</button><button data-ah>🏛 Auction (/ah)</button></div>
    ${tab==='sell'?`<div class="srows">${Object.values(groups).map(g=>`<div class="srow"><img src="${bIcon(g.id)}" alt=""><span>${esc(blName(g.id))} ×${g.n}<small>${g.v} coin${g.v===1?'':'s'} each</small></span><button class="bbtn" data-s1="${esc(String(g.id))}" data-si="${g.tool?g.i:''}">Sell 1</button>${g.n>1?`<button class="bbtn" data-sa="${esc(String(g.id))}">Sell all (${g.v*g.n})</button>`:''}</div>`).join('')||'<p class="mut">Nothing to sell yet. Mine ores and craft things to earn coins.</p>'}</div>`
    :`<div class="srows">${BBUY.map(([id,n,c],i)=>`<div class="srow"><img src="${bIcon(id)}" alt=""><span>${esc(blName(id))} ×${n}<small>${c} coins</small></span><button class="bbtn" data-b="${i}" ${S.coins<c?'disabled':''}>Buy</button></div>`).join('')}</div>`}`);
@@ -1484,7 +1537,7 @@ function fitsListing(l){
   return BL.sl.reduce((space,s)=>space+(!s?max:s.id===l.id?max-s.n:0),0)>=l.n
 }
 const bMine=l=>l.s==='me';
-function bAH(tab){if(LB.client)return onlineMarket();if(BL.net)return toast('Online trading requires a configured market.');tab=tab||'browse';const L=Object.values(BL.ah||{}).sort((a,b)=>b.t-a.t),mine=L.filter(bMine),canNet=!BL.net||!LB.ro;
+function bAH(tab){if(BL.editPending)return toast('Finishing block edit…');if(LB.client)return onlineMarket();if(BL.net)return toast('Online trading requires a configured market.');tab=tab||'browse';const L=Object.values(BL.ah||{}).sort((a,b)=>b.t-a.t),mine=L.filter(bMine),canNet=!BL.net||!LB.ro;
   const row=(l,btn)=>{const I=bInfo(l.id);return`<div class="srow"><img src="${bIcon(l.id)}" alt=""><span>${esc(blName(l.id))} ×${l.n}${l.d!=null&&I.dur?` · ${Math.round(l.d/I.dur*100)}% durability`:''}<small>by ${esc(l.sn)}</small></span><b class="price">🪙 ${l.p}</b>${btn}</div>`};
   let body='';
   if(tab==='browse')body=`<div class="srows">${L.filter(l=>!bMine(l)).map(l=>row(l,`<button class="bbtn" data-ahbuy="${esc(l.lid)}" ${S.coins<l.p||!canNet?'disabled':''}>Buy</button>`)).join('')||'<p class="mut">No listings right now. Be the first to sell something!</p>'}</div>`;

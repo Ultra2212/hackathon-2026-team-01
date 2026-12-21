@@ -55,7 +55,7 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
     onSnapshot(next, fail = () => {}) {
       const rows = new Map<string, DocData>();
       // Changes that arrive before the first listing are held, so the listing cannot overwrite them.
-      let early: DocChange[] | null = [];
+      let early: Map<string, DocChange> | null = new Map();
       let open = true;
 
       const apply = (change: DocChange) => {
@@ -73,22 +73,29 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
 
       // Refill from the backend after a deletion, keeping at most cap rows.
       let generation = 0;
+      let retry: ReturnType<typeof setTimeout> | undefined;
+      let delay = 500;
       const load = () => {
         if (!open) return;
+        clearTimeout(retry);
         const current = ++generation;
-        early ??= [];
+        early ??= new Map();
         backend.list(name, cap).then((listed) => {
           if (!open || current !== generation) return;
+          delay = 500;
           rows.clear();
           for (const row of listed) apply({ kind: "put", row });
           const wasFull = rows.size === cap;
-          for (const change of early ?? []) apply(change);
+          for (const change of early?.values() ?? []) apply(change);
           early = null;
           if (wasFull && rows.size !== cap) load();
           else emit();
         }, (error) => {
           if (!open || current !== generation) return;
-          early = null;
+          // Keep buffering until a full snapshot succeeds. A live update on
+          // its own cannot make the collection complete.
+          retry = setTimeout(load, delay);
+          delay = Math.min(30000, delay * 2);
           report(error);
         });
       };
@@ -97,7 +104,8 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
         name,
         (change) => {
           if (early) {
-            early.push(change);
+            const id = change.kind === "put" ? change.row.id : change.id;
+            early.set(id, change);
             return;
           }
           if (change.kind === "remove" && rows.size === cap && rows.has(change.id)) {
@@ -115,6 +123,7 @@ function query(backend: DocBackend, name: string, cap?: number): Query {
 
       return () => {
         open = false;
+        clearTimeout(retry);
         stop();
       };
     },

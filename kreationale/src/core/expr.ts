@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import { WORD_MARK } from "./text";
 
 export type Tok =
@@ -160,16 +161,26 @@ export function parseTokens(toks: Tok[]): Node | null {
   }
 }
 
+// Subtract decimal inputs before converting back to binary floating point.
+// Rounding the result of a native subtraction loses significant digits.
+export function decimalDifference(a: number, b: number): number {
+  if (Number.isInteger(a) && Number.isInteger(b)) return a - b;
+  return new Decimal(a).minus(b).toNumber();
+}
+
 function mul(a: Poly, b: Poly): Poly {
   const v = a.v ?? b.v;
   if (a.v && b.v && a.v !== b.v) throw new Error("two variables");
   const c: [number, number, number] = [0, 0, 0];
   for (let i = 0; i < 3; i++) {
     for (let j = 0; j < 3; j++) {
-      const term = a.c[i]! * b.c[j]!;
+      const left = a.c[i], right = b.c[j];
+      if (!left || !right) continue;
+      const term = Number.isInteger(left) && Number.isInteger(right)
+        ? left * right : new Decimal(left).times(right).toNumber();
       if (term === 0) continue;
       if (i + j > 2) throw new Error("degree too high");
-      c[i + j]! += term;
+      c[i + j] = decimalDifference(c[i + j], -term);
     }
   }
   return { c, v: c[1] !== 0 || c[2] !== 0 ? v : null };
@@ -203,8 +214,8 @@ function evalPolyUnsafe(n: Node): Poly {
       const b = evalPolyUnsafe(n.b);
       if (n.op === "+" || n.op === "-") {
         if (a.v && b.v && a.v !== b.v) throw new Error("two variables");
-        const s = n.op === "+" ? 1 : -1;
-        const c: [number, number, number] = [a.c[0] + s * b.c[0], a.c[1] + s * b.c[1], a.c[2] + s * b.c[2]];
+        const combine = (i: number) => decimalDifference(a.c[i], n.op === "+" ? -b.c[i] : b.c[i]);
+        const c: [number, number, number] = [combine(0), combine(1), combine(2)];
         return { c, v: c[1] !== 0 || c[2] !== 0 ? (a.v ?? b.v) : null };
       }
       if (n.op === "*") return mul(a, b);
@@ -271,26 +282,22 @@ export function countOps(n: Node): number {
 /** Real roots of l = r for polynomials of degree two or less. */
 export function solve(l: Poly, r: Poly): number[] | "all" {
   if (l.v && r.v && l.v !== r.v) return [];
-  // Compare cancellation against the operands' scale, never an absolute
-  // cutoff that would erase a small but nonzero term compared with zero.
-  const difference = (a: number, b: number) =>
-    Math.abs(a - b) <= Number.EPSILON * 4 * Math.max(Math.abs(a), Math.abs(b)) ? 0 : a - b;
-  const [c0, c1, c2] = l.c.map((coefficient, i) => difference(coefficient, r.c[i]));
+  const [c0, c1, c2] = l.c.map((coefficient, i) => decimalDifference(coefficient, r.c[i]));
   if (c2 !== 0) {
-    const disc = difference(c1 * c1, 4 * c2 * c0);
+    const disc = new Decimal(c1).times(c1).minus(new Decimal(c2).times(c0).times(4)).toNumber();
     if (disc < 0) return [];
     if (disc === 0) return [-c1 / (2 * c2)];
     // Use the product of the roots to avoid cancellation in the smaller root.
     const q = -0.5 * (c1 + (c1 < 0 ? -1 : 1) * Math.sqrt(disc));
     return [q / c2, c0 / q].sort((a, b) => a - b);
   }
-  if (c1 !== 0) return [-c0 / c1];
+  if (c1 !== 0) return [new Decimal(-c0).div(c1).toNumber()];
   return c0 === 0 ? "all" : [];
 }
 
 // Avoid rounding a small coefficient or root to zero before solving or grading.
 export function roundDecimal(v: number): number {
-  return Math.abs(v) < 0.001 ? Number(v.toPrecision(14)) : Math.round(v * 1e9) / 1e9;
+  return Number(v.toPrecision(15));
 }
 
 export function canonNum(v: number): string {
@@ -349,7 +356,7 @@ export function canonEquation(l: Node, r: Node): string | null {
 export function toFraction(v: number, maxDen = 1000): [number, number] | null {
   for (let q = 1; q <= maxDen; q++) {
     const p = Math.round(v * q);
-    if (Math.abs(v - p / q) < 1e-9) return [p, q];
+    if (Math.abs(v - p / q) <= Number.EPSILON * 4 * Math.abs(v)) return [p, q];
   }
   return null;
 }
@@ -358,7 +365,7 @@ const MINUS = "\u2212";
 const TIMES = "\u00D7";
 
 export function fmt(v: number): string {
-  const r = roundDecimal(v);
+  const r = v;
   const abs = Math.abs(r);
   let body: string;
   if (abs > 0 && abs < 0.001) {
